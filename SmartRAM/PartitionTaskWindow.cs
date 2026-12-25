@@ -128,6 +128,12 @@ public sealed class PartitionTaskWindow : Window
             plan=PartitionWorkflow.Build(requestedGoal,requestedMethod,requestedTarget,requestedDonor,entries,requestedAmount);
             report.Text=ShowPlan(plan);
             if(requestedGoal!=PartitionGoal.Diagnose)report.Text+="\n\n"+(PartitionWindowsService.PowerBlock()??"Power check: ready.")+"\n"+(PartitionWindowsService.PendingBlock()??"No unresolved write marker found.")+"\n"+await PartitionWindowsService.PreflightEnvironmentAsync();
+            if(plan.Offline&&plan.Allowed){
+                var winre=await PartitionWindowsService.RecoveryStatusAsync();
+                var check=PartitionWorkflow.VerifyWinRE(winre,fresh);
+                report.Text+="\n\n"+check.Message+"\n"+winre;
+                if(!check.Allowed)plan=plan with{Allowed=false};
+            }
             approve.Content=plan.Offline?"Approve and save offline plan":requestedGoal==PartitionGoal.Diagnose?"Run diagnosis":"Approve and run";
             status.Text=plan.Allowed?"Review the selected method and exact steps.":"Task blocked. Change amount or method only after checking the cause.";
         }catch(Exception ex){plan=null;report.Text="Preflight failed: "+ex.Message;}
@@ -161,7 +167,8 @@ public sealed class PartitionTaskWindow : Window
                 if(!actual.Allowed||actual.NewSize!=approved.NewSize||actual.Offline!=approved.Offline||actual.Summary!=approved.Summary)throw new InvalidOperationException("Plan changed since review. Preview and approve again.");
                 if(approved.Offline){
                     var recovery=await PartitionWindowsService.RecoveryStatusAsync();
-                    var candidate=PartitionWorkflow.CreateTicket(liveTarget!,liveDonor!,fresh,requestedAmount);
+                    var check=PartitionWorkflow.VerifyWinRE(recovery,fresh);
+                    var candidate=PartitionWorkflow.CreateTicket(liveTarget!,liveDonor!,fresh,requestedAmount,check);
                     PartitionWorkflowStore.SaveNew(candidate);
                     ticket=candidate; report.Text=candidate.PlanText+"\n\nWindows recovery before offline move:\n"+recovery;
                     status.Text="Approved plan saved. Save instructions outside the internal disk and perform the attended offline move. No disk write by RED RAM yet.";
@@ -183,7 +190,10 @@ public sealed class PartitionTaskWindow : Window
             resumeResult=PartitionWorkflow.Verify(ticket,fresh);
             report.Text=resumeResult.Message;
             if(resumeResult.Allowed){
-                report.Text+="\n\nWindows recovery status (review that it is enabled and valid):\n"+await PartitionWindowsService.RecoveryStatusAsync()+"\n\nConfirm that Windows boots, files on both drives are accessible, recovery status is valid and the external backup remains available.";
+                var winre=await PartitionWindowsService.RecoveryStatusAsync();
+                var check=PartitionWorkflow.VerifyWinRE(winre,fresh,ticket);
+                if(!check.Allowed)resumeResult=resumeResult with{Allowed=false};
+                report.Text+="\n\n"+check.Message+"\n"+winre+"\n\nConfirm that Windows boots, files on both drives are accessible, recovery status is valid and the external backup remains available.";
                 approve.Content=resumeResult.AlreadyComplete?"Confirm completion":"Approve final Windows extension";
             }
             status.Text=resumeResult.Allowed?"Saved geometry verified. Review recovery status before continuing.":"Blocked; do not force the offline operation or run another resize.";
@@ -198,13 +208,18 @@ public sealed class PartitionTaskWindow : Window
         Busy(true);
         try{
             if(PartitionWorkflowStore.Load()?.Id!=saved.Id)throw new InvalidOperationException("Saved workflow changed.");
-            var check=PartitionWorkflow.Verify(saved,await PartitionWindowsService.ScanAsync());
+            var fresh=await PartitionWindowsService.ScanAsync();
+            var check=PartitionWorkflow.Verify(saved,fresh);
             if(!check.Allowed||check.NewSize!=review.NewSize||check.AlreadyComplete!=review.AlreadyComplete)throw new InvalidOperationException("Layout changed. Resume and review again.");
-            await PartitionWindowsService.RecoveryStatusAsync();
+            var recovery=PartitionWorkflow.VerifyWinRE(await PartitionWindowsService.RecoveryStatusAsync(),fresh,saved);
+            if(!recovery.Allowed)throw new InvalidOperationException(recovery.Message);
             if(!check.AlreadyComplete)await PartitionWindowsService.ResizeAsync(check.Target!,check.NewSize);
-            var final=PartitionWorkflow.Verify(saved,await PartitionWindowsService.ScanAsync());
+            var finished=await PartitionWindowsService.ScanAsync();
+            var final=PartitionWorkflow.Verify(saved,finished);
             if(!final.Allowed||!final.AlreadyComplete)throw new InvalidOperationException("Final geometry not verified. Preserve workflow and review.");
             string winre=await PartitionWindowsService.RecoveryStatusAsync();
+            var finalRecovery=PartitionWorkflow.VerifyWinRE(winre,finished,saved);
+            if(!finalRecovery.Allowed)throw new InvalidOperationException(finalRecovery.Message);
             PartitionWorkflowStore.Archive(saved,WorkflowStage.Completed);ticket=null;
             report.Text="Approved final geometry verified. Review final Windows recovery status:\n"+winre;status.Text="Transfer complete; workflow archived.";
         }catch(Exception ex){report.Text="Stopped: "+ex.Message;status.Text="Saved workflow retained; no automatic retry.";}

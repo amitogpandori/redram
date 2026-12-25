@@ -1,3 +1,5 @@
+using System.Text.RegularExpressions;
+
 namespace SmartRAM;
 
 public enum PartitionGoal { Extend, Shrink, Transfer, Diagnose }
@@ -7,7 +9,8 @@ public sealed record WorkflowStep(string Name, string Method, string Effect);
 public sealed record GoalPlan(bool Allowed, bool Offline, long NewSize, string Summary, IReadOnlyList<WorkflowStep> Steps);
 public sealed record LayoutEntry(string Id, string GptType, string Letter, long Offset, long Size);
 public sealed record TransferTicket(int Version, Guid Id, DateTime ApprovedUtc, WorkflowStage Stage, string DiskId, long DiskSize,
-    string TargetId, string DonorId, long Amount, IReadOnlyList<LayoutEntry> Before, string PlanText);
+    string TargetId, string DonorId, long Amount, IReadOnlyList<LayoutEntry> Before, string PlanText, string RecoveryDiskId, string RecoveryPartitionId);
+public sealed record RecoveryVerification(bool Allowed, string DiskId, string PartitionId, string Message);
 public sealed record ResumeResult(bool Allowed, bool AlreadyComplete, PartitionEntry? Target, long NewSize, string Message);
 
 public static class PartitionWorkflow
@@ -53,21 +56,39 @@ public static class PartitionWorkflow
     }
     static bool GuidValueEqual(string a,string b)=>PartitionPlanner.GuidValue(a)==PartitionPlanner.GuidValue(b);
 
-    public static TransferTicket CreateTicket(PartitionEntry target, PartitionEntry donor, IReadOnlyList<PartitionEntry> inventory, long amount)
+    public static RecoveryVerification VerifyWinRE(string output,IReadOnlyList<PartitionEntry> inventory,TransferTicket? expected=null)
+    {
+        static RecoveryVerification No(string message)=>new(false,"","",message);
+        if(!Regex.IsMatch(output,@"(?im)^\s*Windows RE status\s*:\s*Enabled\s*$"))
+            return No("Windows RE is disabled, unrecognized, or not confirmed enabled. No transfer write approved.");
+        var location=Regex.Match(output,@"(?im)^[ \t]*Windows RE location[ \t]*:[ \t]*[^\r\n]*?harddisk(\d+)\\partition(\d+)\\[^\r\n]+");
+        if(!location.Success||!int.TryParse(location.Groups[1].Value,out int disk)||!int.TryParse(location.Groups[2].Value,out int part))
+            return No("Windows RE location could not be resolved. Manual recovery review required.");
+        var match=inventory.Where(p=>p.DiskNumber==disk&&p.PartitionNumber==part).ToArray();
+        if(match.Length!=1||PartitionPlanner.GuidValue(match[0].GptType)!=PartitionPlanner.Recovery||string.IsNullOrWhiteSpace(match[0].DiskId)||string.IsNullOrWhiteSpace(match[0].PartitionId))
+            return No("Windows RE does not resolve to a known GPT recovery partition.");
+        var found=match[0];
+        if(expected!=null&&(found.DiskId!=expected.RecoveryDiskId||found.PartitionId!=expected.RecoveryPartitionId))
+            return No("Registered Windows RE partition differs from the approved recovery identity.");
+        return new(true,found.DiskId,found.PartitionId,"Windows RE reports enabled and resolves to the expected recovery partition. Actual recovery boot still requires VM or user verification.");
+    }
+
+    public static TransferTicket CreateTicket(PartitionEntry target, PartitionEntry donor, IReadOnlyList<PartitionEntry> inventory, long amount, RecoveryVerification recovery)
     {
         var plan=Build(PartitionGoal.Transfer,ExecutionMethod.GuidedOffline,target,donor,inventory,amount);
         if(!plan.Allowed)throw new InvalidOperationException(plan.Summary);
+        if(!recovery.Allowed||string.IsNullOrWhiteSpace(recovery.DiskId)||string.IsNullOrWhiteSpace(recovery.PartitionId))throw new InvalidOperationException(recovery.Message);
         var before=inventory.Where(p=>p.DiskId==target.DiskId && p.DiskNumber==target.DiskNumber)
             .OrderBy(p=>p.Offset).Select(p=>new LayoutEntry(p.PartitionId,PartitionPlanner.GuidValue(p.GptType),p.Letter,p.Offset,p.Size)).ToArray();
         if(before.Any(p=>string.IsNullOrWhiteSpace(p.Id)) || before.Select(p=>p.Id).Distinct(StringComparer.OrdinalIgnoreCase).Count()!=before.Length)
             throw new InvalidOperationException("Every partition on the disk needs a stable unique identity for resuming.");
-        return new(1,Guid.NewGuid(),DateTime.UtcNow,WorkflowStage.AwaitingOffline,target.DiskId,target.DiskSize,target.PartitionId,donor.PartitionId,amount,before,plan.Summary);
+        return new(2,Guid.NewGuid(),DateTime.UtcNow,WorkflowStage.AwaitingOffline,target.DiskId,target.DiskSize,target.PartitionId,donor.PartitionId,amount,before,plan.Summary,recovery.DiskId,recovery.PartitionId);
     }
 
     public static ResumeResult Verify(TransferTicket ticket, IReadOnlyList<PartitionEntry> inventory)
     {
         static ResumeResult No(string reason)=>new(false,false,null,0,reason);
-        if(ticket.Version!=1 || ticket.Stage!=WorkflowStage.AwaitingOffline || ticket.Amount<=0 || ticket.Amount%PartitionPlanner.MiB!=0 || ticket.DiskSize<=0 || ticket.Id==Guid.Empty || string.IsNullOrWhiteSpace(ticket.DiskId) || ticket.Before==null)
+        if(ticket.Version!=2 || string.IsNullOrWhiteSpace(ticket.RecoveryDiskId) || string.IsNullOrWhiteSpace(ticket.RecoveryPartitionId) || ticket.Stage!=WorkflowStage.AwaitingOffline || ticket.Amount<=0 || ticket.Amount%PartitionPlanner.MiB!=0 || ticket.DiskSize<=0 || ticket.Id==Guid.Empty || string.IsNullOrWhiteSpace(ticket.DiskId) || ticket.Before==null)
             return No("Saved approval is invalid or not awaiting offline completion.");
         var before=ticket.Before;
         if(before.Count<2 || before.Any(p=>string.IsNullOrWhiteSpace(p.Id) || p.Size<=0 || p.Offset<0 || p.Offset>ticket.DiskSize-p.Size) ||
