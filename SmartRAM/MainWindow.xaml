@@ -38,6 +38,7 @@
                     <Button Style="{StaticResource Nav}" Content="▰   Storage Cleaner" Click="Storage_Click"/>
                     <Button Style="{StaticResource Nav}" Content="▤   File Organizer" Click="Organizer_Click"/>
                     <Button Style="{StaticResource Nav}" Content="✚   Disk Recovery" Click="Recovery_Click"/>
+                    <Button Style="{StaticResource Nav}" Content="▦   Partition Manager" Click="PartitionManager_Click"/>
                     <TextBlock Text="SYSTEM" Style="{StaticResource Eyebrow}" Margin="8,16,0,6"/>
                     <Button Style="{StaticResource Nav}" Content="⚙   Settings" Click="SettingsNav_Click"/>
                 </StackPanel>

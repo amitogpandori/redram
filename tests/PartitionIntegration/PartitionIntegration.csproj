@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0-windows</TargetFramework><Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings></PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../SmartRAM/PartitionPlanner.cs" Link="PartitionPlanner.cs"/>
+    <Compile Include="../../SmartRAM/PartitionWindowsService.cs" Link="PartitionWindowsService.cs"/>
+  <Compile Include="../../SmartRAM/PartitionWorkflow.cs" Link="PartitionWorkflow.cs"/><Compile Include="../../SmartRAM/PartitionMaintenance.cs" Link="PartitionMaintenance.cs"/><Compile Include="../../SmartRAM/PartitionMaintenanceService.cs" Link="PartitionMaintenanceService.cs"/><Compile Include="../../SmartRAM/RecoverySafety.cs" Link="RecoverySafety.cs"/><Compile Include="../../SmartRAM/MediaFormatPlan.cs" Link="MediaFormatPlan.cs"/><Compile Include="../../SmartRAM/MediaFormatService.cs" Link="MediaFormatService.cs"/><Compile Include="../../SmartRAM/PowerShellOutput.cs" Link="PowerShellOutput.cs"/><Compile Include="../../SmartRAM/PartitionQueue.cs" Link="PartitionQueue.cs"/><Compile Include="../../SmartRAM/PartitionQueueService.cs" Link="PartitionQueueService.cs"/><Compile Include="../../SmartRAM/PartitionWorkflowStore.cs" Link="PartitionWorkflowStore.cs"/><Compile Include="../../SmartRAM/PartitionVisibility.cs" Link="PartitionVisibility.cs"/><Compile Include="../../SmartRAM/PartitionVisibilityService.cs" Link="PartitionVisibilityService.cs"/></ItemGroup>
+</Project>

@@ -1,0 +1,65 @@
+name: Partition Manager validation
+on:
+  push:
+    branches: ['partition-manager-v1']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build-and-plan-tests:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - run: dotnet run --project tests/PartitionPlanning/PartitionPlanning.csproj -c Release
+      - run: dotnet build SmartRAM/SmartRAM.csproj -c Release
+      - run: dotnet publish SmartRAM/SmartRAM.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o partition-preview
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RED-RAM-partition-preview-win-x64
+          path: partition-preview
+  disposable-disk-integration:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Real NTFS resize on isolated synthetic VHDX
+        shell: powershell
+        run: ./tests/PartitionIntegration/Run-DisposableDisk.ps1
+  synthetic-offline-move:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install isolated-image test tools
+        run: sudo apt-get update && sudo apt-get install -y ntfs-3g fdisk
+      - name: Exercise offline move on newly created loop image only
+        run: sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT bash tests/OfflineMove/Run-SyntheticMove.sh
+  disposable-media-format:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Real exFAT format on isolated MBR VHDX
+        shell: powershell
+        run: ./tests/PartitionIntegration/Run-DisposableFormat.ps1
+  disposable-vhd-restore:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Restore fixed VHD and read sentinel from isolated mounted copy
+        shell: powershell
+        run: ./tests/VhdRestore/Run-VhdRestore.ps1
