@@ -36,3 +36,27 @@ recovery.Offset=c.Offset+c.Size-G;Check(!PartitionPlanner.Transfer(c,d,all,100*G
 Check(!PartitionPlanner.Transfer(c,d,new[]{c,recovery},100*G).Allowed,"Incomplete inventory blocked");
 var clone=Make(6,"E",G,10*G,5*G);clone.DiskNumber=1;Check(!PartitionPlanner.Transfer(c,d,new[]{c,recovery,d,clone},100*G).Allowed,"Duplicate disk ID blocked");
 c.DiskSize=200*G;Check(!PartitionPlanner.Resize(c,100*G).Allowed,"Resize beyond physical capacity blocked");
+
+// Goal-driven approvals and exact post-offline geometry.
+c.DiskSize=512*G;c.Max=c.Size;d.Min=107*G;
+var native=PartitionWorkflow.Build(PartitionGoal.Extend,ExecutionMethod.Recommended,c,null,all,G);
+Check(!native.Allowed,"Wizard refuses native extension without adjacent space");
+var offlinePlan=PartitionWorkflow.Build(PartitionGoal.Transfer,ExecutionMethod.Recommended,c,d,all,100*G);
+Check(offlinePlan.Allowed&&offlinePlan.Offline&&offlinePlan.Steps.Count==5,"Wizard selects offline method and shows steps");
+Check(!PartitionWorkflow.Build(PartitionGoal.Transfer,ExecutionMethod.WindowsOnly,c,d,all,100*G).Allowed,"Windows-only method cannot silently switch offline");
+Check(PartitionWorkflow.Build(PartitionGoal.Diagnose,ExecutionMethod.Recommended,null,null,all,0).Allowed,"Read-only diagnosis");
+var ticket=PartitionWorkflow.CreateTicket(c,d,all,100*G);
+Check(!PartitionWorkflow.Verify(ticket,all).Allowed,"Resume blocked before offline move");
+var nextC=Make(3,"C",G,182*G,34*G);nextC.Max=282*G;
+var nextR=Make(4,"",283*G,G,0);nextR.GptType=PartitionPlanner.Recovery;
+var nextD=Make(5,"D",284*G,193*G,86*G);
+var moved=new[]{nextC,nextR,nextD};
+Check(!PartitionWorkflow.SameLayout(all,moved,"disk"),"Changed layout detected between review and approval");
+Check(PartitionWorkflow.SameLayout(all,all,"disk"),"Unchanged reviewed layout accepted");
+var resume=PartitionWorkflow.Verify(ticket,moved);
+Check(resume.Allowed&&!resume.AlreadyComplete&&resume.NewSize==282*G,"Exact offline layout permits final native extension");
+nextD.PartitionId="different";Check(!PartitionWorkflow.Verify(ticket,moved).Allowed,"Recreated donor rejected");nextD.PartitionId=d.PartitionId;
+nextR.Offset+=G;Check(!PartitionWorkflow.Verify(ticket,moved).Allowed,"Incorrect recovery movement rejected");nextR.Offset-=G;
+nextC.Size=282*G;nextC.Max=282*G;nextC.Free=134*G;
+Check(PartitionWorkflow.Verify(ticket,moved).AlreadyComplete,"Already completed exact geometry avoids another write");
+Check(!PartitionWorkflow.Verify(ticket with{Stage=WorkflowStage.Completed},moved).Allowed,"Completed approval cannot be replayed");
