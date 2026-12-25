@@ -1,10 +1,24 @@
 using SmartRAM;
 using System.Security.Cryptography;
 
-if (args.Length!=3 || !int.TryParse(args[0],out int disk) || disk<=0 || !int.TryParse(args[1],out int part) || part<=0)
+if (args.Length is not (3 or 4) || !int.TryParse(args[0],out int disk) || disk<=0 || !int.TryParse(args[1],out int part) || part<=0)
     throw new InvalidOperationException("Disposable virtual disk number, partition number and exact disk ID are required.");
 if (!PartitionWindowsService.IsAdmin()) throw new InvalidOperationException("Admin required.");
 const long G=PartitionPlanner.GiB;
+if(args.Length==4){
+    if(args[3]!="--format"||Environment.GetEnvironmentVariable("GITHUB_ACTIONS")!="true"||Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT")!="github-hosted")throw new InvalidOperationException("Synthetic format test only.");
+    var list=await PartitionWindowsService.ScanAsync();
+    var target=list.Single(x=>x.DiskNumber==disk&&x.PartitionNumber==part&&x.DiskId==args[2]);
+    if(target.Bus is not ("Virtual" or "File Backed Virtual")||target.Letter is "" or "C"||target.Size<1*G||target.Size>5*G||target.IsBoot||target.IsSystem||target.Style!="MBR")throw new InvalidOperationException("Only newly created MBR lab partition.");
+    var plan=MediaFormatPlanner.Build(target,list,"exFAT","MEDIA",true);
+    if(!plan.Allowed)throw new InvalidOperationException(plan.Message);
+    var marker=Path.Combine(target.Letter+":\\","before-format.txt");File.WriteAllText(marker,"synthetic test only");
+    await PartitionWindowsService.FormatMediaAsync(target,plan,true);
+    var verified=(await PartitionWindowsService.ScanAsync()).Single(x=>x.DiskId==target.DiskId&&x.PartitionNumber==part);
+    if(verified.FileSystem!="exFAT"||verified.VolumeLabel!="MEDIA"||verified.Size!=target.Size||verified.Offset!=target.Offset||File.Exists(marker))throw new Exception("Format verification failed.");
+    Console.WriteLine("PASS actual isolated MBR VHDX NTFS to exFAT quick format");return;
+}
+
 async Task<PartitionEntry> Current() {
     var p=(await PartitionWindowsService.ScanAsync()).Single(x=>x.DiskNumber==disk&&x.PartitionNumber==part&&x.DiskId==args[2]);
     if (p.Letter is "" or "C" || p.Bus is not ("Virtual" or "File Backed Virtual") || p.Size<15*G || p.Size>33*G)

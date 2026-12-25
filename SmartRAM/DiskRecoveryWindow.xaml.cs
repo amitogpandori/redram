@@ -4,7 +4,7 @@ using System.Text;
 using System.IO;
 public partial class DiskRecoveryWindow:Window{
  CancellationTokenSource? cts;DiskRecoveryAssessment? assessment;bool busy;
- void SetBusy(bool running){busy=running;DriveBox.IsEnabled=ScanButton.IsEnabled=StructureButton.IsEnabled=ImageButton.IsEnabled=FilesButton.IsEnabled=!running;RepairButton.IsEnabled=false;CancelButton.IsEnabled=running;}
+ void SetBusy(bool running){busy=running;DriveBox.IsEnabled=ScanButton.IsEnabled=StructureButton.IsEnabled=ImageButton.IsEnabled=FilesButton.IsEnabled=BackupButton.IsEnabled=!running;RepairButton.IsEnabled=false;CancelButton.IsEnabled=running;}
  bool ApproveDestination(string drive,string path,string task){
   try{var placement=RecoverySafety.Validate(drive,path);return MessageBox.Show(this,$"{task} from {drive} (physical disk {placement.Source.DiskNumber}) to {path} (physical disk {placement.Destination.DiskNumber}).\nSource remains read-only; destination receives new files only. Continue?","Approve recovery plan",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)==MessageBoxResult.Yes;}
   catch(Exception ex){Status.Text=ex.Message;return false;}
@@ -45,6 +45,7 @@ public partial class DiskRecoveryWindow:Window{
  async Task RunImageAsync(string drive,string path,IProgress<RecoveryProgress> progress,CancellationToken ct){
   try{var r=await DiskRecoveryEngine.CreateRecoveryImageAsync(drive,path,progress,ct);Output.Text=r.Message;Status.Text=r.Completed?"Recovery image completed and source remained read-only.":"Recovery image stopped safely.";}catch(Exception ex){Output.Text=ex.Message;Status.Text="Imaging stopped safely.";}finally{SetBusy(false);}
  }
+ void Backup_Click(object s,RoutedEventArgs e){if(!busy)new FileBackupWindow{Owner=this}.ShowDialog();}
  void Cancel_Click(object s,RoutedEventArgs e){cts?.Cancel();CancelButton.IsEnabled=false;Status.Text="Stopping scan safely…";}
  void Repair_Click(object s,RoutedEventArgs e){Status.Text="Write repair quarantined until external image restore verification and shared write approval are validated.";}
  protected override void OnClosing(System.ComponentModel.CancelEventArgs e){if(busy){e.Cancel=true;Status.Text="Cancel and wait for recovery to stop before closing.";}base.OnClosing(e);}

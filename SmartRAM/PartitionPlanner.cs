@@ -5,6 +5,10 @@ public sealed class PartitionEntry
     public int DiskNumber { get; set; }
     public int PartitionNumber { get; set; }
     public string DiskId { get; set; } = "";
+    public string DiskSerial { get; set; } = "";
+    public int MbrType { get; set; }
+    public string VolumeId { get; set; } = "";
+    public bool IsActive { get; set; }
     public string DiskModel { get; set; } = "";
     public long DiskSize { get; set; }
     public string DiskHealth { get; set; } = "";

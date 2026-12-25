@@ -91,3 +91,37 @@ var deletion=PartitionMaintenance.Build(MaintenanceAction.Delete,d,diskForTools,
 Check(deletion.Allowed&&deletion.Confirmation=="DELETE D:","Exact destructive confirmation");
 Check(!PartitionMaintenance.Build(MaintenanceAction.AlignmentCheck,d,diskForTools,0,"").Executable,"Alignment scan read-only");
 Check(!PartitionMaintenance.Build(MaintenanceAction.HidePreview,d,diskForTools,0,"").Executable,"Visibility changes not yet executable");
+
+// Phase 3: media formats (no real disk access here).
+var usb=Make(1,"E",G,117*G,100*G);usb.Bus="USB";usb.DiskNumber=5;usb.DiskId="usb";usb.DiskSerial="serial";usb.VolumeId="vol-usb";usb.Style="MBR";usb.MbrType=7;usb.PartitionId="";
+Check(MediaFormatPlanner.Build(usb,new[]{usb},"exFAT","media").Allowed,"117 GiB USB exFAT preview");
+Check(!MediaFormatPlanner.Build(usb,new[]{usb},"FAT32","MEDIA").Allowed,"Large FAT32 blocked");
+Check(!MediaFormatPlanner.Build(usb,new[]{usb},"NTFS","invalid;cmd").Allowed,"Unsafe label rejected");
+usb.Size=16*G;Check(MediaFormatPlanner.Build(usb,new[]{usb},"FAT32","TV").Allowed,"Small FAT32 preview");
+usb.IsBoot=true;Check(!MediaFormatPlanner.Build(usb,new[]{usb},"NTFS","MEDIA").Allowed,"Boot format blocked");usb.IsBoot=false;
+usb.Encryption="Unknown";Check(!MediaFormatPlanner.Build(usb,new[]{usb},"exFAT","MEDIA").Allowed,"Unknown encryption blocked");usb.Encryption="Decrypted";
+usb.Bus="NVMe";Check(!MediaFormatPlanner.Build(usb,new[]{usb},"NTFS","MEDIA").Allowed,"Internal formatting blocked");usb.Bus="USB";
+var cloneUsb=Make(2,"F",18*G,2*G,G);cloneUsb.DiskNumber=usb.DiskNumber;cloneUsb.DiskId=usb.DiskId;
+Check(!MediaFormatPlanner.Build(usb,new[]{usb,cloneUsb},"NTFS","MEDIA").Allowed,"Multi-partition USB blocked");
+bool traversal=false;try{FileBackupArchive.Resolve(Path.GetTempPath(),"../outside");}catch(InvalidDataException){traversal=true;}
+Check(traversal,"Malicious archive traversal rejected");
+// Phase 4: real file archive/verify/restore solely in a new temporary directory.
+var temp=Path.Combine(Path.GetTempPath(),"redram-archive-test-"+Guid.NewGuid().ToString("N"));
+Directory.CreateDirectory(temp);
+try{
+    var source=Path.Combine(temp,"source");Directory.CreateDirectory(Path.Combine(source,"empty"));Directory.CreateDirectory(Path.Combine(source,"nested"));
+    var data=new byte[]{1,4,7,99};File.WriteAllBytes(Path.Combine(source,"nested","test.bin"),data);
+    var archive=Path.Combine(temp,"archive");var restore=Path.Combine(temp,"restore");
+    var result=await FileBackupArchive.CreateAsync(source,archive,null,null,CancellationToken.None);
+    Check(result.Files==1&&result.Bytes==4,"Real file archive created and readback verified");
+    Check((await FileBackupArchive.VerifyAsync(archive,null,CancellationToken.None)).Files==1,"Archive manifest verified");
+    await FileBackupArchive.RestoreAsync(archive,restore,null,null,CancellationToken.None);
+    Check(File.ReadAllBytes(Path.Combine(restore,"nested","test.bin")).SequenceEqual(data)&&Directory.Exists(Path.Combine(restore,"empty")),"Real restore preserves bytes and empty directory");
+    bool overwrite=false;try{await FileBackupArchive.RestoreAsync(archive,restore,null,null,CancellationToken.None);}catch(IOException){overwrite=true;}
+    Check(overwrite&&File.ReadAllBytes(Path.Combine(restore,"nested","test.bin")).SequenceEqual(data),"Restore overwrite refused");
+    File.WriteAllBytes(Path.Combine(archive,"files","nested","test.bin"),new byte[]{1,4,7,98});
+    bool corrupt=false;try{await FileBackupArchive.VerifyAsync(archive,null,CancellationToken.None);}catch(InvalidDataException){corrupt=true;}
+    Check(corrupt,"Corrupted backup rejected");
+    string failedRestore=Path.Combine(temp,"failed");bool stopped=false;try{await FileBackupArchive.RestoreAsync(archive,failedRestore,null,null,CancellationToken.None);}catch(InvalidDataException){stopped=true;}
+    Check(stopped&&!Directory.Exists(failedRestore),"Corruption blocks restore before creating output");
+}finally{Directory.Delete(temp,true);}

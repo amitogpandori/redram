@@ -70,7 +70,7 @@ internal static partial class PartitionWindowsService
           }
           [pscustomobject]@{
             DiskNumber=[int]$d.Number; PartitionNumber=[int]$p.PartitionNumber
-            DiskId=[string]$d.UniqueId; DiskModel=[string]$d.FriendlyName; DiskSize=[long]$d.Size; PartitionId=[string]$p.Guid; DiskHealth=[string]$d.HealthStatus; Style=[string]$d.PartitionStyle; Bus=[string]$d.BusType
+            DiskId=[string]$d.UniqueId; DiskSerial=[string]$d.SerialNumber; MbrType=[int]$p.MbrType; VolumeId=[string]$v.UniqueId; IsActive=[bool]$p.IsActive; DiskModel=[string]$d.FriendlyName; DiskSize=[long]$d.Size; PartitionId=[string]$p.Guid; DiskHealth=[string]$d.HealthStatus; Style=[string]$d.PartitionStyle; Bus=[string]$d.BusType
             DiskReadOnly=[bool]$d.IsReadOnly; DiskOffline=[bool]$d.IsOffline; DiskClustered=[bool]$d.IsClustered
             DiskOperational=($d.OperationalStatus -join ','); VolumeOperational=($v.OperationalStatus -join ','); DirtyState=$dirty
             Letter=$letter; Type=[string]$p.Type; GptType=[string]$p.GptType
@@ -174,10 +174,14 @@ internal static partial class PartitionWindowsService
     static async Task<string> RunAsync(string script, bool readOnly=false)
     {
         string executable = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System),"WindowsPowerShell","v1.0","powershell.exe");
-        var info = new ProcessStartInfo(executable) { UseShellExecute=false, CreateNoWindow=true, RedirectStandardOutput=true, RedirectStandardError=true, StandardOutputEncoding=Encoding.UTF8, StandardErrorEncoding=Encoding.UTF8 };
-        foreach (var arg in new[]{"-NoProfile","-NonInteractive","-EncodedCommand",Convert.ToBase64String(Encoding.Unicode.GetBytes(script))}) info.ArgumentList.Add(arg);
+        var info = new ProcessStartInfo(executable) { UseShellExecute=false, CreateNoWindow=true, RedirectStandardInput=true, StandardInputEncoding=new UTF8Encoding(false), RedirectStandardOutput=true, RedirectStandardError=true, StandardOutputEncoding=Encoding.UTF8, StandardErrorEncoding=Encoding.UTF8 };
+        // Windows CreateProcess has a command-line length limit. Send the generated script as UTF-8 stdin
+        // to a constant bootstrap; never interpolate arbitrary user text into executable PowerShell.
+        const string bootstrap="[Console]::InputEncoding=[Text.UTF8Encoding]::new($false); $ErrorActionPreference='Stop'; try { & ([ScriptBlock]::Create([Console]::In.ReadToEnd())); exit 0 } catch { [Console]::Error.WriteLine($_.ToString()); exit 1 }";
+        foreach (var arg in new[]{"-NoProfile","-NonInteractive","-EncodedCommand",Convert.ToBase64String(Encoding.Unicode.GetBytes(bootstrap))}) info.ArgumentList.Add(arg);
         using var process = Process.Start(info) ?? throw new InvalidOperationException("Windows Storage service could not start.");
         var stdout = process.StandardOutput.ReadToEndAsync(); var stderr = process.StandardError.ReadToEndAsync();
+        await process.StandardInput.WriteAsync(script);process.StandardInput.Close();
         // Never kill an in-progress resize on a timeout. Wait for Windows to report the result.
         if (readOnly) {
             using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(120));

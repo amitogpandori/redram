@@ -40,3 +40,14 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y ntfs-3g fdisk
       - name: Exercise offline move on newly created loop image only
         run: sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT bash tests/OfflineMove/Run-SyntheticMove.sh
+  disposable-media-format:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Real exFAT format on isolated MBR VHDX
+        shell: powershell
+        run: ./tests/PartitionIntegration/Run-DisposableFormat.ps1
