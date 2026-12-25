@@ -113,6 +113,8 @@ internal static class PartitionWindowsService
             try {
             if ([IO.File]::Exists($marker)) { throw 'Previous write is unresolved. Recovery review required.' }
             if ((Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending') -or (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired')) { throw 'Windows update requires restart; reboot normally and rescan.' }
+            $matchingDisks = @(Get-Disk | Where-Object { [string]$_.UniqueId -ceq [string]$expected.DiskId })
+            if ($matchingDisks.Count -ne 1 -or $matchingDisks[0].Number -ne $expected.DiskNumber) { throw 'Disk identity is missing, duplicated, or reassigned; rescan.' }
             $d = Get-Disk -Number $expected.DiskNumber
             $p = Get-Partition -DiskNumber $expected.DiskNumber -PartitionNumber $expected.PartitionNumber
             $c = Describe $d $p
@@ -122,6 +124,7 @@ internal static class PartitionWindowsService
             if ($target -lt $c.Size -and (($c.Free - ($c.Size-$target)) -lt 10GB -or ($c.Free - ($c.Size-$target)) -lt ($target/10))) { throw 'Insufficient remaining free space.' }
             $parts = @(Get-Partition -DiskNumber $d.Number | Sort-Object Offset)
             if ($parts.Count -ne $d.NumberOfPartitions) { throw 'Incomplete disk geometry.' }
+            if (@($parts | Where-Object { [string]$_.Guid -ceq $c.PartitionId }).Count -ne 1) { throw 'Partition identity is duplicated or unavailable.' }
             $previousEnd = 0L
             foreach ($entry in $parts) {
               if ($entry.Offset -lt $previousEnd -or $entry.Size -le 0 -or $entry.Offset -gt ($d.Size-$entry.Size)) { throw 'Invalid/overlapping partition geometry.' }

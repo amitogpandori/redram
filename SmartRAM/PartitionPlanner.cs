@@ -83,6 +83,8 @@ public static class PartitionPlanner
         try { end = checked(destination.Offset + destination.Size); newSize = checked(destination.Size + amount); }
         catch (OverflowException) { return No("Invalid disk geometry."); }
         if (donor.Offset < end) return No("Overlapping partition geometry.");
+        if (all.Any(p=>p.DiskNumber!=destination.DiskNumber && p.DiskId==destination.DiskId))
+            return No("Duplicate physical disk identifier in inventory; disconnect cloned disk and rescan.");
         var onDisk=all.Where(p=>p.DiskNumber==destination.DiskNumber).OrderBy(p=>p.Offset).ToList();
         if (onDisk.Count==0 || onDisk.Count(p=>p.PartitionId==destination.PartitionId)!=1 || onDisk.Count(p=>p.PartitionId==donor.PartitionId)!=1 ||
             onDisk.Any(p=>p.DiskId!=destination.DiskId || p.DiskSize!=destination.DiskSize || p.Size<=0 || p.Offset<0 || p.Offset>p.DiskSize-p.Size) ||

@@ -34,4 +34,5 @@ c.DiskClustered=true;Check(!PartitionPlanner.Resize(c,G).Allowed,"Clustered stor
 d.Min=107*G;d.DiskSize=500*G;Check(!PartitionPlanner.Transfer(c,d,all,100*G).Allowed,"Mismatched disk capacity blocked");d.DiskSize=512*G;
 recovery.Offset=c.Offset+c.Size-G;Check(!PartitionPlanner.Transfer(c,d,all,100*G).Allowed,"Overlapping layout blocked");recovery.Offset=183*G;
 Check(!PartitionPlanner.Transfer(c,d,new[]{c,recovery},100*G).Allowed,"Incomplete inventory blocked");
+var clone=Make(6,"E",G,10*G,5*G);clone.DiskNumber=1;Check(!PartitionPlanner.Transfer(c,d,new[]{c,recovery,d,clone},100*G).Allowed,"Duplicate disk ID blocked");
 c.DiskSize=200*G;Check(!PartitionPlanner.Resize(c,100*G).Allowed,"Resize beyond physical capacity blocked");
