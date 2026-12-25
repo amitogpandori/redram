@@ -20,7 +20,7 @@ public static class AdvancedRecoveryEngine {
  const uint IOCTL_DISK_GET_LENGTH_INFO=0x0007405C,IOCTL_DISK_GET_DRIVE_GEOMETRY=0x00070000;
  [DllImport("kernel32.dll",SetLastError=true,CharSet=CharSet.Unicode)] static extern SafeFileHandle CreateFile(string n,uint a,uint s,IntPtr sa,uint c,uint f,IntPtr t);
  [DllImport("kernel32.dll",SetLastError=true)] static extern bool DeviceIoControl(SafeFileHandle h,uint code,IntPtr input,uint inSize,IntPtr output,uint outSize,out uint returned,IntPtr overlapped);
- static SafeFileHandle OpenRead(string drive)=>CreateFile(@"\\.\\"+drive.TrimEnd('\\'),GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE,IntPtr.Zero,OPEN_EXISTING,0,IntPtr.Zero);
+ static SafeFileHandle OpenRead(string drive)=>CreateFile(@"\\.\"+drive.TrimEnd('\\'),GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE,IntPtr.Zero,OPEN_EXISTING,0,IntPtr.Zero);
  public static NativeVolumeInfo GetNativeVolumeInfo(string drive){
   try{using var h=OpenRead(drive);if(h.IsInvalid)return new(drive,0,512,"Unknown",false,"Native open failed.");
    long len=0;uint bps=512,ret;IntPtr p=Marshal.AllocHGlobal(32);try{Marshal.WriteInt64(p,0);if(DeviceIoControl(h,IOCTL_DISK_GET_LENGTH_INFO,IntPtr.Zero,0,p,8,out ret,IntPtr.Zero))len=Marshal.ReadInt64(p);if(DeviceIoControl(h,IOCTL_DISK_GET_DRIVE_GEOMETRY,IntPtr.Zero,0,p,24,out ret,IntPtr.Zero))bps=(uint)Marshal.ReadInt32(p,20);}finally{Marshal.FreeHGlobal(p);}
