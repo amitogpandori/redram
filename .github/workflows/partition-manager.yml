@@ -21,3 +21,13 @@ jobs:
         with:
           name: RED-RAM-partition-preview-win-x64
           path: partition-preview
+  disposable-disk-integration:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Real NTFS resize on isolated synthetic VHDX
+        shell: powershell
+        run: ./tests/PartitionIntegration/Run-DisposableDisk.ps1
