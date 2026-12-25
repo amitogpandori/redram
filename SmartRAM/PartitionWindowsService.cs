@@ -34,7 +34,7 @@ internal static class PartitionWindowsService
           }
           [pscustomobject]@{
             DiskNumber=[int]$d.Number; PartitionNumber=[int]$p.PartitionNumber
-            DiskId=[string]$d.UniqueId; PartitionId=[string]$p.Guid; DiskHealth=[string]$d.HealthStatus; Style=[string]$d.PartitionStyle; Bus=[string]$d.BusType
+            DiskId=[string]$d.UniqueId; DiskModel=[string]$d.FriendlyName; DiskSize=[long]$d.Size; PartitionId=[string]$p.Guid; DiskHealth=[string]$d.HealthStatus; Style=[string]$d.PartitionStyle; Bus=[string]$d.BusType
             DiskReadOnly=[bool]$d.IsReadOnly; DiskOffline=[bool]$d.IsOffline
             Letter=$letter; Type=[string]$p.Type; GptType=[string]$p.GptType
             FileSystem=[string]$v.FileSystem; Health=[string]$v.HealthStatus; Encryption=$enc

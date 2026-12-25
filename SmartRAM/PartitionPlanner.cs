@@ -5,6 +5,8 @@ public sealed class PartitionEntry
     public int DiskNumber { get; set; }
     public int PartitionNumber { get; set; }
     public string DiskId { get; set; } = "";
+    public string DiskModel { get; set; } = "";
+    public long DiskSize { get; set; }
     public string DiskHealth { get; set; } = "";
     public string Style { get; set; } = "";
     public string Bus { get; set; } = "";
@@ -81,7 +83,7 @@ public static class PartitionPlanner
             $"Move existing recovery partition #{between[0].PartitionNumber} ({between[0].Capacity}) RIGHT by the same amount, keeping its size and flags. Do not delete it.";
         return new(true, true, newSize,
             $"Offline plan only — verify a full image backup, recovery media and BitLocker keys first. Check Windows Recovery Environment (reagentc /info) and fully shut down Windows.\n\n" +
-            $"Disk {destination.DiskNumber}: {destination.Display} → {newSize/(double)GiB:F2} GiB; donor {donor.Display} → {(donor.Size-amount)/(double)GiB:F2} GiB.\n" +
+            $"Disk {destination.DiskNumber} {destination.DiskModel} ({destination.DiskSize/(double)GiB:F2} GiB): {destination.Display} → {newSize/(double)GiB:F2} GiB; donor {donor.Display} → {(donor.Size-amount)/(double)GiB:F2} GiB.\n" +
             $"Boot official GParted Live, identify the internal disk by model/size and match partition order and sizes (Linux drive names differ). Verify that all affected partitions are unmounted and healthy.\n" +
             $"Resize/move donor #{donor.PartitionNumber} from its LEFT edge to free {amount/MiB} MiB immediately before it (increase existing preceding free space by this amount; do not move its end). {recovery}\n" +
             "Review the pending layout before applying. Abort if the resulting unallocated space is not adjacent to the right of C:. Never move EFI/MSR or format any partition.\n" +

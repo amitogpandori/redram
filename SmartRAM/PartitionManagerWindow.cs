@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.IO;
+using Microsoft.Win32;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
@@ -22,6 +24,7 @@ public sealed class PartitionManagerWindow : Window
     readonly Button winre = new() { Content="Check Windows recovery" };
     readonly Button gparted = new() { Content="Open free offline tool" };
     readonly Button copy = new() { Content="Copy plan" };
+    readonly Button export = new() { Content="Save plan…" };
     readonly TextBlock status = new() { TextWrapping=TextWrapping.Wrap };
     List<PartitionEntry> partitions = new();
     (PartitionEntry Entry, PartitionPlan Plan)? pending;
@@ -38,7 +41,7 @@ public sealed class PartitionManagerWindow : Window
         header.Children.Add(new TextBlock { Text="Partition Manager", FontSize=27, FontWeight=FontWeights.SemiBold });
         header.Children.Add(new TextBlock { Text="Inspect layout, preview native NTFS resizing, and prepare offline transfers. No source drive formatting or deletion.", TextWrapping=TextWrapping.Wrap, Margin=new Thickness(0,6,0,12) });
         var bar = new WrapPanel();
-        foreach(var control in new Control[]{refresh,winre,gparted,copy}) { control.Margin=new Thickness(0,0,8,8); bar.Children.Add(control); }
+        foreach(var control in new Control[]{refresh,winre,gparted,copy,export}) { control.Margin=new Thickness(0,0,8,8); bar.Children.Add(control); }
         header.Children.Add(bar);
         header.Children.Add(status);
         DockPanel.SetDock(header,Dock.Top); root.Children.Add(header);
@@ -78,6 +81,13 @@ public sealed class PartitionManagerWindow : Window
         amount.TextChanged+=(_,_)=>Invalidate();
         backup.Checked+=(_,_)=>UpdateApply();
         backup.Unchecked+=(_,_)=>UpdateApply();
+        export.Click+=(_,_)=>{
+            try {
+                var dialog=new SaveFileDialog { FileName="RED-RAM-partition-plan.txt", Filter="Text files (*.txt)|*.txt" };
+                if(dialog.ShowDialog(this)==true) File.WriteAllText(dialog.FileName, "RED RAM partition snapshot — "+DateTime.Now.ToString("O")+"\n"+
+                    string.Join("\n",partitions.Select(p=>$"{p.Display} | {p.DiskModel} ({p.DiskSize/PartitionPlanner.GiB} GiB) | Offset {p.Offset} | Type {p.Type} | Encryption {p.Encryption}"))+"\n\n"+report.Text);
+            }catch(Exception ex){status.Text=ex.Message;}
+        };
         Loaded+=async (_,_)=>await Scan();
         Closing+=(_,e)=>{if(busy){e.Cancel=true;status.Text="Wait for the Windows operation to finish. Do not power off."; }};
     }
@@ -87,7 +97,7 @@ public sealed class PartitionManagerWindow : Window
     void Busy(bool value)
     {
         busy=value;
-        foreach(var c in new Control[]{grid,donor,amount,refresh,extend,shrink,transfer,winre,backup,gparted,copy}) c.IsEnabled=!value;
+        foreach(var c in new Control[]{grid,donor,amount,refresh,extend,shrink,transfer,winre,backup,gparted,copy,export}) c.IsEnabled=!value;
         UpdateApply();
     }
     async Task Scan()
@@ -103,7 +113,7 @@ public sealed class PartitionManagerWindow : Window
             grid.SelectedItem=partitions.FirstOrDefault(p=>p.Letter=="C");
             donor.SelectedItem=partitions.FirstOrDefault(p=>p.Letter=="D");
             status.Text=PartitionWindowsService.IsAdmin() ? "Scan complete. Select a target and preview." : "Read-only mode. Close and start RED RAM as administrator for full checks and native resize.";
-            report.Text="The offline planner never changes disk data. For native resizing, back up first and confirm the exact change.";
+            report.Text="The offline planner never changes disk data. Save the plan to separate media before rebooting. For native resizing, back up first and confirm the exact change.";
         }
         catch(Exception ex){status.Text="Scan failed; changes blocked.";report.Text=ex.Message;}
         finally{Busy(false);}
