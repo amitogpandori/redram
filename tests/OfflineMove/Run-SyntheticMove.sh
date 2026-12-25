@@ -76,10 +76,22 @@ for old,new,(start,size) in zip(before['partitions'],after['partitions'],expecte
     assert (new['start'],new['size'])==(start,size)
 print("PASS automated synthetic GPT donor shrink, donor move and recovery move: exact geometry and identities")
 PY
+# Freeze this synthetic block image read-only before content inspection.
+blockdev --setro "$loop"
 for i in 1 2 3; do
   assert_part "$i"
-  ntfscat "${loop}p$i" /probe.txt > "$root/result$i"
+  blockdev --setro "${loop}p$i"
+  [[ "$(blockdev --getro "${loop}p$i")" -eq 1 ]]
+  if ! ntfscat "${loop}p$i" /probe.txt > "$root/result$i" 2>"$root/read$i.err"; then
+    # ntfsresize intentionally schedules a Windows check. Only inspect the disposable,
+    # OS-enforced read-only image; never clear the dirty bit or force a resize.
+    [[ "$i" -eq 3 ]]
+    grep -q 'Volume is scheduled for check' "$root/read$i.err"
+    echo "EXPECTED: donor requires Windows filesystem check after offline resize"
+    ntfscat --force "${loop}p$i" /probe.txt > "$root/result$i"
+  fi
   cmp "$root/file$i" "$root/result$i"
   sha256sum "$root/result$i"
 done
-echo "PASS synthetic NTFS file integrity after offline movement"
+echo "PASS synthetic NTFS file contents after offline movement (read-only inspection)"
+echo "NOT VERIFIED: Windows boot, scheduled filesystem check, and WinRE boot"
