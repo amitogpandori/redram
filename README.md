@@ -60,3 +60,6 @@ RED RAM does not purge working sets, does not claim SSD storage is physical RAM,
 
 ## Windows installation and upgrades
 RED RAM includes an Inno Setup installer definition and CI installer build. The installer uses a permanent AppId, installs into Program Files, creates Start Menu/optional desktop shortcuts, registers uninstall information, detects an existing RED RAM installation, reuses its install directory, closes/restarts the app during replacement, and upgrades files in place. User settings and baselines live under LocalAppData and are not part of the application install directory, so an upgrade preserves them. Current installer/application version: 0.10.0. Future releases must keep the same AppId and increment the version metadata.
+
+### Partition Manager (development preview)
+See [Partition Manager safety, supported operations and validation](PARTITION_MANAGER.md). The offline transfer helper is a planner, not an automatic partition mover.
