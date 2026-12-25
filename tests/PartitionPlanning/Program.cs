@@ -125,3 +125,30 @@ try{
     string failedRestore=Path.Combine(temp,"failed");bool stopped=false;try{await FileBackupArchive.RestoreAsync(archive,failedRestore,null,null,CancellationToken.None);}catch(InvalidDataException){stopped=true;}
     Check(stopped&&!Directory.Exists(failedRestore),"Corruption blocks restore before creating output");
 }finally{Directory.Delete(temp,true);}
+// Phase 5: projected and ordered batch planning, never touching real disks.
+var batch=PartitionQueue.Build(all,new[]{
+    new QueueRequest(d.DiskId,d.PartitionId,QueueAction.Rename,"VIDEOS",0),
+    new QueueRequest(d.DiskId,d.PartitionId,QueueAction.DriveLetter,"M",0),
+    new QueueRequest(d.DiskId,d.PartitionId,QueueAction.Shrink,"",10*G)});
+Check(batch.Allowed&&batch.Steps.Count==3&&batch.Steps[2].Expected.Letter=="M"&&batch.Steps[2].Result.Size==d.Size-10*G,"Ordered label/letter/shrink projections");
+Check(d.Letter=="D"&&d.VolumeLabel!="VIDEOS","Queue preview does not mutate inventory");
+Check(!PartitionQueue.Build(all,new[]{new QueueRequest(c.DiskId,c.PartitionId,QueueAction.Shrink,"",G)}).Allowed,"System volume queue blocked");
+Check(!PartitionQueue.Build(all,new[]{new QueueRequest(d.DiskId,d.PartitionId,QueueAction.Shrink,"",G),new QueueRequest(d.DiskId,d.PartitionId,QueueAction.Shrink,"",G)}).Allowed,"Repeated resize in same batch blocked");
+var projected=PartitionQueue.Copy(all);PartitionQueue.ApplyExpected(projected,batch.Steps[0]);
+Check(!PartitionQueue.SameState(projected,all,d.DiskId),"Unexpected label change detectable in batch");
+// Phase 6: real readback on a synthetic image with manifest and corruption rejection.
+var imageLab=Path.Combine(Path.GetTempPath(),"redram-imagetest-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(imageLab);
+try{
+    string image=Path.Combine(imageLab,"disk.img");var sample=new byte[]{18,21,45,99};await File.WriteAllBytesAsync(image,sample);
+    string digest=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(sample));
+    await File.WriteAllTextAsync(image+".manifest.json",System.Text.Json.JsonSerializer.Serialize(new{Version=2,Kind="PhysicalDisk",SourceLength=4,BytesCopied=4,ReadErrors=0,StreamSha256=digest,FileSha256=digest,VerifiedStreamCopy=true,LiveDisk=true,RestoreVerified=false}));
+    Check((await DiskImageVerification.VerifyAsync(image,null,CancellationToken.None)).Bytes==4,"Independent disk image hash verification");
+    await File.WriteAllBytesAsync(image,new byte[]{18,21,45,98});bool imageCorrupt=false;
+    try{await DiskImageVerification.VerifyAsync(image,null,CancellationToken.None);}catch(InvalidDataException){imageCorrupt=true;}
+    Check(imageCorrupt,"Corrupt disk image refused");
+    Check(DiskImageVerification.MigrationReview(d,c,all).StartsWith("Blocked"),"Same disk migration blocked");
+}finally{Directory.Delete(imageLab,true);}
+var progressXml="#< CLIXML\r\n<Objs xmlns=\"http://schemas.microsoft.com/powershell/2004/04\"><Obj S=\"progress\"><MS/></Obj></Objs>";
+Check(PowerShellOutput.IsProgressOnly(progressXml),"PowerShell progress-only stderr accepted");
+Check(!PowerShellOutput.IsProgressOnly(progressXml.Replace("S=\"progress\"","S=\"error\"")),"PowerShell error stderr remains a blocker");
+Check(!PowerShellOutput.IsProgressOnly(progressXml+"\nreal error"),"Mixed stderr remains a blocker");

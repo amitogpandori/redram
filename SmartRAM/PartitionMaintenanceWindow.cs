@@ -15,6 +15,7 @@ public sealed class PartitionMaintenanceWindow : Window
     readonly TextBox value=new(){Width=150};
     readonly TextBox typed=new(){Width=180};
     readonly CheckBox backup=new(){Content="Verified external backup; I understand the exact proposed operation."};
+    readonly Button queue=new(){Content="Operation queue"};
     readonly Button media=new(){Content="USB / health / backup"};
     readonly Button scan=new(){Content="Scan disk"};
     readonly Button preview=new(){Content="Show plan"};
@@ -38,10 +39,10 @@ public sealed class PartitionMaintenanceWindow : Window
         var row=new WrapPanel();
         Add(row,"Task",action);Add(row,"Disk / partition",target);Add(row,"Merge donor",donor);Add(row,"Size (GiB)",size);Add(row,"Adjust size",amountSlider);Add(row,"New label / letter",value);
         top.Children.Add(row);top.Children.Add(layout);
-        var bar=new WrapPanel();bar.Children.Add(scan);bar.Children.Add(preview);bar.Children.Add(media);top.Children.Add(bar);top.Children.Add(status);DockPanel.SetDock(top,Dock.Top);root.Children.Add(top);
+        var bar=new WrapPanel();bar.Children.Add(scan);bar.Children.Add(preview);bar.Children.Add(media);bar.Children.Add(queue);top.Children.Add(bar);top.Children.Add(status);DockPanel.SetDock(top,Dock.Top);root.Children.Add(top);
         var bottom=new StackPanel{Margin=new Thickness(0,8,0,0)};bottom.Children.Add(backup);
         var confirm=new WrapPanel();confirm.Children.Add(new TextBlock{Text="Type confirmation shown in plan: ",VerticalAlignment=VerticalAlignment.Center});confirm.Children.Add(typed);confirm.Children.Add(apply);bottom.Children.Add(confirm);DockPanel.SetDock(bottom,Dock.Bottom);root.Children.Add(bottom);root.Children.Add(report);
-        media.Click+=(_,_)=>{Invalidate();new MediaToolsWindow{Owner=this}.ShowDialog();};scan.Click+=async(_,_)=>await Scan();preview.Click+=(_,_)=>Preview();apply.Click+=async(_,_)=>await Apply();
+        queue.Click+=(_,_)=>{Invalidate();new PartitionQueueWindow{Owner=this}.ShowDialog();};media.Click+=(_,_)=>{Invalidate();new MediaToolsWindow{Owner=this}.ShowDialog();};scan.Click+=async(_,_)=>await Scan();preview.Click+=(_,_)=>Preview();apply.Click+=async(_,_)=>await Apply();
         action.SelectionChanged+=(_,_)=>{Invalidate();Fields();};target.SelectionChanged+=(_,_)=>{Invalidate();Draw();};donor.SelectionChanged+=(_,_)=>Invalidate();size.TextChanged+=(_,_)=>Invalidate();value.TextChanged+=(_,_)=>Invalidate();
         amountSlider.ValueChanged+=(_,_)=>{if(loaded)size.Text=((int)amountSlider.Value).ToString(CultureInfo.InvariantCulture);};
         typed.TextChanged+=(_,_)=>Update();backup.Checked+=(_,_)=>Update();backup.Unchecked+=(_,_)=>Update();
@@ -52,7 +53,7 @@ public sealed class PartitionMaintenanceWindow : Window
     void Fields(){bool sizing=action.SelectedIndex is 0 or 1;size.IsEnabled=amountSlider.IsEnabled=!busy&&sizing;value.IsEnabled=!busy&&(action.SelectedIndex is 2 or 3);donor.IsEnabled=!busy&&action.SelectedIndex==5;}
     void Invalidate(){approved=null;typed.Text="";backup.IsChecked=false;Update();}
     void Update()=>apply.IsEnabled=!busy&&approved is {Allowed:true,Executable:true}&&typed.Text==approved.Confirmation&&backup.IsChecked==true&&PartitionWindowsService.IsAdmin()&&PartitionWindowsService.PowerBlock()==null&&PartitionWindowsService.PendingBlock()==null;
-    void Busy(bool active){busy=active;foreach(var c in new Control[]{action,target,scan,preview,media,typed,backup})c.IsEnabled=!active;Fields();Update();}
+    void Busy(bool active){busy=active;foreach(var c in new Control[]{action,target,scan,preview,media,queue,typed,backup})c.IsEnabled=!active;Fields();Update();}
     async Task Scan(){
         if(busy)return;Invalidate();Busy(true);
         try{

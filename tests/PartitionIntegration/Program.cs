@@ -94,15 +94,17 @@ try {
     try{RecoverySafety.Validate(original.Letter+":",file);}catch(InvalidOperationException){sameBlocked=true;}
     if(!sameBlocked)throw new Exception("Source destination not blocked.");
     Console.WriteLine("PASS live Windows volume extent and same-source destination blocker");
-    await Do(MaintenanceAction.Label,0,"REDRAM_VERIFIED");
-    await Verify(original.Size);
-    var used=(await PartitionWindowsService.ScanAsync()).Select(x=>x.Letter).ToHashSet();
+    var inventory=await PartitionWindowsService.ScanAsync();
+    var used=inventory.Select(x=>x.Letter).ToHashSet();
     string newLetter=new[]{"Z","Y","X","W","V"}.First(x=>!used.Contains(x)&&!Directory.Exists(x+":\\"));
-    await Do(MaintenanceAction.Letter,0,newLetter);
+    var queue=PartitionQueue.Build(inventory,new[]{
+        new QueueRequest(original.DiskId,original.PartitionId,QueueAction.Rename,"REDRAM_VERIFIED",0),
+        new QueueRequest(original.DiskId,original.PartitionId,QueueAction.DriveLetter,newLetter,0),
+        new QueueRequest(original.DiskId,original.PartitionId,QueueAction.DriveLetter,original.Letter,0)});
+    if(!queue.Allowed)throw new InvalidOperationException(queue.Message);
+    await PartitionQueueService.RunAsync(inventory,queue,null,CancellationToken.None);
     await Verify(original.Size);
-    await Do(MaintenanceAction.Letter,0,original.Letter);
-    await Verify(original.Size);
-    Console.WriteLine("PASS volume rename and drive letter round-trip with file SHA256");
+    Console.WriteLine("PASS real approved rename and drive letter batch with file SHA256");
     await Do(MaintenanceAction.Create,G,"");
     await Verify(original.Size);
     await Do(MaintenanceAction.Split,G,"");

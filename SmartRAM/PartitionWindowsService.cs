@@ -177,7 +177,7 @@ internal static partial class PartitionWindowsService
         var info = new ProcessStartInfo(executable) { UseShellExecute=false, CreateNoWindow=true, RedirectStandardInput=true, StandardInputEncoding=new UTF8Encoding(false), RedirectStandardOutput=true, RedirectStandardError=true, StandardOutputEncoding=Encoding.UTF8, StandardErrorEncoding=Encoding.UTF8 };
         // Windows CreateProcess has a command-line length limit. Send the generated script as UTF-8 stdin
         // to a constant bootstrap; never interpolate arbitrary user text into executable PowerShell.
-        const string bootstrap="[Console]::InputEncoding=[Text.UTF8Encoding]::new($false); $ErrorActionPreference='Stop'; try { & ([ScriptBlock]::Create([Console]::In.ReadToEnd())); exit 0 } catch { [Console]::Error.WriteLine($_.ToString()); exit 1 }";
+        const string bootstrap="[Console]::InputEncoding=[Text.UTF8Encoding]::new($false); $ErrorActionPreference='Stop'; $global:ProgressPreference='SilentlyContinue'; try { & ([ScriptBlock]::Create([Console]::In.ReadToEnd())); exit 0 } catch { [Console]::Error.WriteLine($_.ToString()); exit 1 }";
         foreach (var arg in new[]{"-NoProfile","-NonInteractive","-EncodedCommand",Convert.ToBase64String(Encoding.Unicode.GetBytes(bootstrap))}) info.ArgumentList.Add(arg);
         using var process = Process.Start(info) ?? throw new InvalidOperationException("Windows Storage service could not start.");
         var stdout = process.StandardOutput.ReadToEndAsync(); var stderr = process.StandardError.ReadToEndAsync();
@@ -189,7 +189,7 @@ internal static partial class PartitionWindowsService
             catch(OperationCanceledException) { try { process.Kill(entireProcessTree:true); } catch {} throw new TimeoutException("Read-only storage query timed out; check Storage/WMI service health and rescan."); }
         } else await process.WaitForExitAsync();
         var output = await stdout; var error = await stderr;
-        if (process.ExitCode != 0 || !string.IsNullOrWhiteSpace(error)) throw new InvalidOperationException($"Windows reported a problem: {error}\n{output}");
+        if (process.ExitCode != 0 || !PowerShellOutput.IsProgressOnly(error)) throw new InvalidOperationException($"Windows reported a problem: {error}\n{output}");
         return output.Trim();
     }
 }
