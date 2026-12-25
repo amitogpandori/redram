@@ -25,7 +25,7 @@ public record CarvedFile(string Path,string Type,long SourceOffset,long Length);
 public record FileRecoveryResult(bool Completed,string Message,int FilesRecovered,long BytesRecovered);
 
 public static class DiskRecoveryEngine {
- const uint GENERIC_READ=0x80000000,GENERIC_WRITE=0x40000000,FILE_SHARE_READ=1,FILE_SHARE_WRITE=2,OPEN_EXISTING=3;
+ const uint GENERIC_READ=0x80000000,FILE_SHARE_READ=1,FILE_SHARE_WRITE=2,OPEN_EXISTING=3;
  [DllImport("kernel32.dll",SetLastError=true,CharSet=CharSet.Unicode)] static extern SafeFileHandle CreateFile(string name,uint access,uint share,IntPtr security,uint creation,uint flags,IntPtr template);
  static string RecoveryRoot { get { var p=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"RED RAM","Recovery");Directory.CreateDirectory(p);return p;} }
  static string Sha(byte[] b)=>Convert.ToHexString(SHA256.HashData(b));
@@ -38,14 +38,34 @@ public static class DiskRecoveryEngine {
   var r=new List<PartitionCandidate>();try{using var h=CreateFile(@"\\.\\"+drive,GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE,IntPtr.Zero,OPEN_EXISTING,0,IntPtr.Zero);if(h.IsInvalid)return r;using var fs=new FileStream(h,FileAccess.Read,65536,false);var b=new byte[4096];ct.ThrowIfCancellationRequested();int n=fs.Read(b,0,b.Length);if(n>=512){var o=System.Text.Encoding.ASCII.GetString(b,3,8);if(o=="NTFS    ")r.Add(new("NTFS",0,SafeLength(fs),RecoveryConfidence.High,"Valid NTFS OEM signature at volume start."));else if(o.StartsWith("EXFAT"))r.Add(new("exFAT",0,SafeLength(fs),RecoveryConfidence.High,"Valid exFAT signature at volume start."));else if(System.Text.Encoding.ASCII.GetString(b,54,3)=="FAT"||System.Text.Encoding.ASCII.GetString(b,82,3)=="FAT")r.Add(new("FAT",0,SafeLength(fs),RecoveryConfidence.Medium,"FAT signature found at volume start."));}}catch{}return r;
  }
  public static async Task<RecoveryImageResult> CreateRecoveryImageAsync(string drive,string destination,IProgress<RecoveryProgress>? progress,CancellationToken ct){
-  var destRoot=Path.GetPathRoot(Path.GetFullPath(destination));if(string.Equals(destRoot,drive+"\\",StringComparison.OrdinalIgnoreCase))return new(false,"Destination cannot be the source volume.",0,0);
   const int block=1024*1024;long done=0,total=0;int errors=0;try{
-   using var h=CreateFile(@"\\.\\"+drive,GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE,IntPtr.Zero,OPEN_EXISTING,0,IntPtr.Zero);if(h.IsInvalid)return new(false,"Could not open source read-only.",0,0);
-   using var src=new FileStream(h,FileAccess.Read,block,false);total=SafeLength(src);if(total<=0)return new(false,"Windows did not expose a safe source length for imaging.",0,0);
-   Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(destination))!);using var dst=new FileStream(destination,FileMode.OpenOrCreate,FileAccess.Write,FileShare.Read,block,true);done=Math.Min(dst.Length,total);dst.Position=done;src.Position=done;var buf=new byte[block];
-   while(done<total){ct.ThrowIfCancellationRequested();int want=(int)Math.Min(buf.Length,total-done),n=0;try{n=await src.ReadAsync(buf.AsMemory(0,want),ct);}catch(IOException){errors++;src.Position=Math.Min(total,done+want);await dst.WriteAsync(new byte[want],ct);done+=want;progress?.Report(new(done,total,errors,"Imaging around unreadable region"));continue;}if(n<=0)break;await dst.WriteAsync(buf.AsMemory(0,n),ct);done+=n;progress?.Report(new(done,total,errors,"Creating recovery image"));}
-   await dst.FlushAsync(ct);return new(done>=total,$"Recovery image {(done>=total?"completed":"stopped")} with {errors} unreadable block(s).",done,errors);
-  }catch(OperationCanceledException){return new(false,"Imaging paused/cancelled safely. Existing image is resumable.",done,errors);}catch(Exception ex){return new(false,"Imaging stopped safely: "+ex.Message,done,errors);}
+   var placement=RecoverySafety.Validate(drive,destination);
+   destination=placement.Path;
+   if(File.Exists(destination)||File.Exists(destination+".manifest.json")||File.Exists(destination+".badblocks.csv"))return new(false,"Existing image or sidecar found. Unverified resume/overwrite is blocked; use a new filename.",0,0);
+   using var h=CreateFile(@"\\.\"+drive,GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE,IntPtr.Zero,OPEN_EXISTING,0,IntPtr.Zero);if(h.IsInvalid)return new(false,"Could not open source read-only.",0,0);
+   using var src=new FileStream(h,FileAccess.Read,block,false);total=SafeLength(src);if(total<=0||total>placement.Source.Length)return new(false,"Windows did not expose a safe source length for imaging.",0,0);
+   if(new DriveInfo(Path.GetPathRoot(destination)!).AvailableFreeSpace<total)return new(false,"Destination lacks capacity for complete recovery image.",0,0);
+   Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+   if(RecoverySafety.Validate(drive,destination)!=placement)return new(false,"Source/destination mapping changed.",0,0);
+   using var dst=new FileStream(destination,FileMode.CreateNew,FileAccess.ReadWrite,FileShare.None,block,true);
+   using var map=new StreamWriter(new FileStream(destination+".badblocks.csv",FileMode.CreateNew,FileAccess.Write,FileShare.Read));
+   using var hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);var buf=new byte[block];
+   while(done<total){
+    ct.ThrowIfCancellationRequested();int want=(int)Math.Min(buf.Length,total-done),n=0;
+    try{n=await src.ReadAsync(buf.AsMemory(0,want),ct);}
+    catch(IOException){errors++;n=want;Array.Clear(buf,0,want);src.Position=done+want;await map.WriteLineAsync($"{done},{want}");await map.FlushAsync();}
+    if(n<=0)break;
+    await dst.WriteAsync(buf.AsMemory(0,n),ct);hash.AppendData(buf,0,n);done+=n;progress?.Report(new(done,total,errors,"Creating recovery image"));
+   }
+   await dst.FlushAsync(ct);dst.Flush(true);dst.Position=0;
+   var intended=Convert.ToHexString(hash.GetHashAndReset());var actual=Convert.ToHexString(await SHA256.HashDataAsync(dst,ct));
+   bool verified=done==total&&errors==0&&intended==actual&&RecoverySafety.Validate(drive,destination)==placement;
+   using(var mf=new FileStream(destination+".manifest.json",FileMode.CreateNew,FileAccess.Write,FileShare.Read)){
+    await JsonSerializer.SerializeAsync(mf,new{Version=1,placement.Source,placement.Destination,SourceLength=total,BytesCopied=done,ReadErrors=errors,StreamSha256=intended,FileSha256=actual,VerifiedStreamCopy=verified,LiveVolume=true,RestoreVerified=false},cancellationToken:ct);
+    mf.Flush(true);
+   }
+   return new(verified,verified?"Image stream and stored bytes match SHA-256. This is a live-volume rescue image, not a restore-tested system backup.":"Image incomplete or contains unreadable regions; do not treat as a verified backup. Original source unchanged.",done,errors);
+  }catch(OperationCanceledException){return new(false,"Imaging cancelled. Partial image preserved; unverified resume is deliberately blocked.",done,errors);}catch(Exception ex){return new(false,"Imaging stopped safely: "+ex.Message,done,errors);}
  }
 
  public static DiskStructureReport InspectPartitionStructures(string drive){
@@ -55,8 +75,8 @@ public static class DiskRecoveryEngine {
   (new byte[]{0xFF,0xD8,0xFF},"jpg","Photo"),(new byte[]{0x89,0x50,0x4E,0x47,0x0D,0x0A,0x1A,0x0A},"png","Photo"),(System.Text.Encoding.ASCII.GetBytes("%PDF-"),"pdf","Document"),(new byte[]{0x50,0x4B,0x03,0x04},"zip","Archive")
  };
  public static async Task<FileRecoveryResult> DeepRecoverFilesAsync(string drive,string destination,IProgress<RecoveryProgress>? progress,CancellationToken ct){
-  var root=Path.GetPathRoot(Path.GetFullPath(destination));if(string.Equals(root,drive+"\\",StringComparison.OrdinalIgnoreCase))return new(false,"Recovery destination cannot be the source volume.",0,0);Directory.CreateDirectory(destination);const int block=4*1024*1024;long done=0,total=0,recovered=0;int files=0;
-  try{using var h=CreateFile(@"\\.\\"+drive,GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE,IntPtr.Zero,OPEN_EXISTING,0,IntPtr.Zero);if(h.IsInvalid)return new(false,"Could not open source read-only.",0,0);using var src=new FileStream(h,FileAccess.Read,block,false);total=SafeLength(src);if(total<=0)return new(false,"Source length unavailable.",0,0);var buf=new byte[block+16];int carry=0;while(done<total){ct.ThrowIfCancellationRequested();int n;try{n=await src.ReadAsync(buf.AsMemory(carry,block),ct);}catch(IOException){done+=block;src.Position=Math.Min(done,total);carry=0;progress?.Report(new(done,total,1,"Skipping unreadable region"));continue;}if(n<=0)break;int len=carry+n;foreach(var s in CarveSigs){for(int i=0;i<=len-s.Sig.Length;i++){bool match=true;for(int k=0;k<s.Sig.Length;k++)if(buf[i+k]!=s.Sig[k]){match=false;break;}if(!match)continue;long offset=done-carry+i;var name=Path.Combine(destination,$"recovered-{offset:X16}.{s.Ext}");int take=Math.Min(len-i,1024*1024);await File.WriteAllBytesAsync(name,buf.AsMemory(i,take).ToArray(),ct);files++;recovered+=take;i+=take-1;}}carry=Math.Min(15,len);Buffer.BlockCopy(buf,len-carry,buf,0,carry);done+=n;progress?.Report(new(done,total,0,$"Deep recovery · {files} candidate files"));}return new(true,$"Deep signature scan completed. {files} candidate file(s) recovered to a different destination. Carved files may be partial when fragmented.",files,recovered);}catch(OperationCanceledException){return new(false,"Deep recovery cancelled safely.",files,recovered);}catch(Exception ex){return new(false,"Deep recovery stopped safely: "+ex.Message,files,recovered);}
+  const int block=4*1024*1024;long done=0,total=0,recovered=0;int files=0;
+  try{var placement=RecoverySafety.Validate(drive,destination);destination=placement.Path;Directory.CreateDirectory(destination);if(RecoverySafety.Validate(drive,destination)!=placement)return new(false,"Destination mapping changed.",0,0);using var h=CreateFile(@"\\.\\"+drive,GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE,IntPtr.Zero,OPEN_EXISTING,0,IntPtr.Zero);if(h.IsInvalid)return new(false,"Could not open source read-only.",0,0);using var src=new FileStream(h,FileAccess.Read,block,false);total=SafeLength(src);if(total<=0||total>placement.Source.Length)return new(false,"Source length unavailable.",0,0);var buf=new byte[block+16];int carry=0;while(done<total){ct.ThrowIfCancellationRequested();int n;try{n=await src.ReadAsync(buf.AsMemory(carry,block),ct);}catch(IOException){done+=block;src.Position=Math.Min(done,total);carry=0;progress?.Report(new(done,total,1,"Skipping unreadable region"));continue;}if(n<=0)break;int len=carry+n;foreach(var s in CarveSigs){for(int i=0;i<=len-s.Sig.Length;i++){bool match=true;for(int k=0;k<s.Sig.Length;k++)if(buf[i+k]!=s.Sig[k]){match=false;break;}if(!match)continue;long offset=done-carry+i;var name=Path.Combine(destination,$"recovered-{offset:X16}.{s.Ext}");int take=Math.Min(len-i,1024*1024);var live=RecoverySafety.Validate(drive,name);if(live.Source!=placement.Source||live.Destination!=placement.Destination)throw new InvalidOperationException("Source or destination mapping changed.");using(var output=new FileStream(name,FileMode.CreateNew,FileAccess.Write,FileShare.Read)){await output.WriteAsync(buf.AsMemory(i,take),ct);}files++;recovered+=take;i+=take-1;}}carry=Math.Min(15,len);Buffer.BlockCopy(buf,len-carry,buf,0,carry);done+=n;progress?.Report(new(done,total,0,$"Deep recovery · {files} candidate files"));}return new(true,$"Deep signature scan completed. {files} candidate file(s) recovered to a different destination. Carved files may be partial when fragmented.",files,recovered);}catch(OperationCanceledException){return new(false,"Deep recovery cancelled safely.",files,recovered);}catch(Exception ex){return new(false,"Deep recovery stopped safely: "+ex.Message,files,recovered);}
  }
  static RawVolumeProbe ProbeRawVolume(string drive,List<string> evidence){try{using var h=CreateFile(@"\\.\\"+drive,GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE,IntPtr.Zero,OPEN_EXISTING,0,IntPtr.Zero);if(h.IsInvalid){var msg="Native read-only volume open failed: "+new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error()).Message;evidence.Add(msg);return new(false,"Unknown","Unknown",msg);}using var fs=new FileStream(h,FileAccess.Read,4096,false);var b=new byte[4096];int n=fs.Read(b,0,b.Length);string hint="Unknown",style="Unknown";if(n>=512){if(b[510]==0x55&&b[511]==0xAA)style="MBR/boot signature present";var oem=System.Text.Encoding.ASCII.GetString(b,3,Math.Min(8,n-3)).Trim();if(oem.Contains("NTFS",StringComparison.OrdinalIgnoreCase))hint="NTFS";else if(oem.Contains("EXFAT",StringComparison.OrdinalIgnoreCase))hint="exFAT";else if(oem.Contains("FAT",StringComparison.OrdinalIgnoreCase))hint="FAT";evidence.Add($"Native read-only probe: {n} bytes read; filesystem hint {hint}; {style}.");}return new(true,hint,style,string.Join(Environment.NewLine,evidence));}catch(Exception ex){evidence.Add("Native read-only probe failed: "+ex.Message);return new(false,"Unknown","Unknown",ex.Message);}}
 
@@ -77,30 +97,7 @@ public static class DiskRecoveryEngine {
    return new(false,0,0,"No validated NTFS backup boot sector was found.");
   }catch(Exception ex){evidence.Add("NTFS backup inspection unavailable: "+ex.Message);return new(false,0,0,ex.Message);}
  }
- public static DiskRepairResult AutoRepairValidatedNtfsBoot(string drive){
-  var evidence=new List<string>();var plan=InspectNtfsBackup(drive,evidence);if(!plan.SafeToRepair)return new(false,plan.Detail);
-  if(!VirtualMemoryManager.IsAdministrator())return new(false,"Administrator permission is required for validated filesystem repair.");
-  try{
-   byte[] backup,original;
-   using(var h=CreateFile(@"\\.\\"+drive,GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE,IntPtr.Zero,OPEN_EXISTING,0,IntPtr.Zero)){
-    if(h.IsInvalid)return new(false,"Could not open volume read-only.");
-    using var fs=new FileStream(h,FileAccess.Read,4096,false);backup=new byte[plan.SectorSize];original=new byte[plan.SectorSize];
-    fs.Position=plan.BackupOffset;if(fs.Read(backup,0,backup.Length)!=backup.Length||!ValidNtfsBoot(backup))return new(false,"Backup boot sector changed or failed validation.");
-    fs.Position=0;if(fs.Read(original,0,original.Length)!=original.Length)return new(false,"Could not preserve original boot metadata.");
-   }
-   var dir=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"RED RAM","RecoveryBackups");Directory.CreateDirectory(dir);
-   var path=Path.Combine(dir,$"{drive.Replace(":","")}-boot-{DateTime.Now:yyyyMMdd-HHmmss}.bin");File.WriteAllBytes(path,original);
-   using var wh=CreateFile(@"\\.\\"+drive,GENERIC_READ|GENERIC_WRITE,FILE_SHARE_READ|FILE_SHARE_WRITE,IntPtr.Zero,OPEN_EXISTING,0,IntPtr.Zero);
-   if(wh.IsInvalid)return new(false,"Windows did not grant write access. Original metadata backup was preserved.");
-   using var ws=new FileStream(wh,FileAccess.ReadWrite,4096,false);ws.Position=0;ws.Write(backup,0,backup.Length);ws.Flush(true);ws.Position=0;var verify=new byte[backup.Length];if(ws.Read(verify,0,verify.Length)!=verify.Length||!verify.SequenceEqual(backup))return new(false,"Repair write could not be verified. Original metadata backup is preserved.");Journal(drive,0,original,backup,"Restore NTFS backup boot sector",path);
-   return new(true,$"Validated NTFS backup boot sector restored and verified. Original metadata was saved to {path}. Reconnect the drive so Windows can remount it.");
-  }catch(Exception ex){return new(false,"Automatic validated repair stopped safely: "+ex.Message);}
- }
-
- static bool ValidMftRecord(byte[] b,int offset,int size){
-  if(offset<0||size<512||offset+size>b.Length)return false;
-  return b[offset]=='F'&&b[offset+1]=='I'&&b[offset+2]=='L'&&b[offset+3]=='E';
- }
+ public static DiskRepairResult AutoRepairValidatedNtfsBoot(string drive)=>new(false,"Raw metadata repair quarantined until verified external image/restore and shared write-safety validation are available.");
  static NativeRepairPlan InspectNtfsMftMirror(string drive,List<string> evidence){
   try{
    using var h=CreateFile(@"\\.\\"+drive,GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE,IntPtr.Zero,OPEN_EXISTING,0,IntPtr.Zero);
@@ -116,19 +113,7 @@ public static class DiskRecoveryEngine {
    return new(false,0,0,"Neither the primary MFT system records nor MFT mirror passed structural validation.");
   }catch(Exception ex){evidence.Add("MFT mirror inspection unavailable: "+ex.Message);return new(false,0,0,ex.Message);}
  }
- public static DiskRepairResult AutoRepairValidatedNtfsMft(string drive){
-  var ev=new List<string>();var plan=InspectNtfsMftMirror(drive,ev);if(!plan.SafeToRepair)return new(false,plan.Detail);
-  if(!VirtualMemoryManager.IsAdministrator())return new(false,"Administrator permission is required for validated MFT repair.");
-  try{
-   var parts=plan.Detail.Split(':');if(parts.Length!=4||parts[0]!="MFT")return new(false,"MFT repair plan is invalid.");long target=long.Parse(parts[1]),source=long.Parse(parts[2]);int bytes=int.Parse(parts[3]);byte[] mirror,original;
-   using(var h=CreateFile(@"\\.\\"+drive,GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE,IntPtr.Zero,OPEN_EXISTING,0,IntPtr.Zero)){if(h.IsInvalid)return new(false,"Could not reopen volume.");using var fs=new FileStream(h,FileAccess.Read,4096,false);mirror=new byte[bytes];original=new byte[bytes];fs.Position=source;if(fs.Read(mirror,0,bytes)!=bytes)return new(false,"Could not re-read MFT mirror.");fs.Position=target;if(fs.Read(original,0,bytes)!=bytes)return new(false,"Could not preserve damaged MFT records.");}
-   var dir=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"RED RAM","RecoveryBackups");Directory.CreateDirectory(dir);var path=Path.Combine(dir,$"{drive.Replace(":","")}-mft-{DateTime.Now:yyyyMMdd-HHmmss}.bin");File.WriteAllBytes(path,original);
-   using var wh=CreateFile(@"\\.\\"+drive,GENERIC_READ|GENERIC_WRITE,FILE_SHARE_READ|FILE_SHARE_WRITE,IntPtr.Zero,OPEN_EXISTING,0,IntPtr.Zero);if(wh.IsInvalid)return new(false,"Windows did not grant write access. MFT backup was preserved.");
-   using var ws=new FileStream(wh,FileAccess.ReadWrite,4096,false);ws.Position=target;ws.Write(mirror,0,mirror.Length);ws.Flush(true);ws.Position=target;var verify=new byte[mirror.Length];if(ws.Read(verify,0,verify.Length)!=verify.Length||!verify.SequenceEqual(mirror))return new(false,"MFT repair write could not be verified. Original MFT backup is preserved.");Journal(drive,target,original,mirror,"Restore validated NTFS MFT mirror records",path);
-   return new(true,$"Validated NTFS MFT mirror restored and verified to the damaged system-record area. Original MFT bytes saved to {path}. Reconnect the drive and verify it before further writes.");
-  }catch(Exception ex){return new(false,"Validated MFT repair stopped safely: "+ex.Message);}
- }
-
+ public static DiskRepairResult AutoRepairValidatedNtfsMft(string drive)=>new(false,"Raw metadata repair quarantined until verified external image/restore and shared write-safety validation are available.");
  public static AutoRecoveryDecision Decide(DiskRecoveryAssessment a){
   if(a.BitLockerLocked)return new(AutoRecoveryAction.UnlockBitLocker,"BitLocker is locked; recovery requires the owner's key/password.");
   if(!a.Health.Equals("OK",StringComparison.OrdinalIgnoreCase)&&!a.Health.Equals("Unknown",StringComparison.OrdinalIgnoreCase))return new(AutoRecoveryAction.ImageFirst,"Disk health warning detected; write repair is unsafe.");
@@ -140,8 +125,7 @@ public static class DiskRecoveryEngine {
  }
  public static async Task<DiskRepairResult> ExecuteAutomaticAsync(DiskRecoveryAssessment a,CancellationToken ct){
   var d=Decide(a);
-  if(d.Action==AutoRecoveryAction.RestoreNtfsBoot)return await Task.Run(()=>AutoRepairValidatedNtfsBoot(a.Drive),ct);
-  if(d.Action==AutoRecoveryAction.RestoreNtfsMft)return await Task.Run(()=>AutoRepairValidatedNtfsMft(a.Drive),ct);
+  if(d.Action is AutoRecoveryAction.RestoreNtfsBoot or AutoRecoveryAction.RestoreNtfsMft)return new(false,"Read-only diagnosis found a potential metadata repair. Source write is quarantined; make a verified external image and review recovery options.");
   if(d.Action==AutoRecoveryAction.ReadOnlyScan){var o=await ScanFileSystemAsync(a.Drive,ct);return new(false,"Read-only verification completed.\n\n"+o);}
   if(d.Action==AutoRecoveryAction.ImageFirst)return new(false,"Physical-risk path selected automatically. RED RAM will not write to this disk. Image/clone recovery is required before repair.");
   if(d.Action==AutoRecoveryAction.UnlockBitLocker)return new(false,"BitLocker path selected automatically. Unlock the volume with its recovery key/password; RED RAM will not bypass encryption.");
@@ -196,8 +180,5 @@ public static class DiskRecoveryEngine {
   try{await p.WaitForExitAsync(ct);}catch(OperationCanceledException){try{if(!p.HasExited)p.Kill(true);}catch{}throw;}
   var output=await outputTask;var err=await errorTask;return string.IsNullOrWhiteSpace(err)?output:output+Environment.NewLine+err;
  }
- public static DiskRepairResult StartWindowsRepair(string drive){
-  if(!VirtualMemoryManager.IsAdministrator())return new(false,"Administrator permission is required for filesystem repair.");
-  var psi=new ProcessStartInfo("chkdsk.exe",$"{drive} /f"){UseShellExecute=true,Verb="runas"};Process.Start(psi);return new(true,"Windows filesystem repair started. Do not interrupt it.");
- }
+ public static DiskRepairResult StartWindowsRepair(string drive)=>new(false,"Write repair is temporarily quarantined until recovery image/restore and shared write gateway are validated. Use read-only diagnosis and external recovery image first.");
 }

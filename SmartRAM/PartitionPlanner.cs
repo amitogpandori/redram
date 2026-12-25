@@ -21,6 +21,9 @@ public sealed class PartitionEntry
     public string GptType { get; set; } = "";
     public string PartitionId { get; set; } = "";
     public string FileSystem { get; set; } = "";
+    public string VolumeLabel { get; set; } = "";
+    public bool IsBoot { get; set; }
+    public bool IsSystem { get; set; }
     public string Health { get; set; } = "";
     public string Encryption { get; set; } = "";
     public bool Protected { get; set; }

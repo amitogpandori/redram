@@ -16,9 +16,10 @@ var file=Path.Combine(original.Letter+":\\","redram-integration-"+Guid.NewGuid()
 byte[] data=RandomNumberGenerator.GetBytes(1024*1024);
 await File.WriteAllBytesAsync(file,data);
 var hash=SHA256.HashData(data);
+var fileName=Path.GetFileName(file);
 async Task Verify(long size) {
     var p=await Current();
-    if(p.Size!=size || !SHA256.HashData(await File.ReadAllBytesAsync(file)).SequenceEqual(hash))
+    if(p.Size!=size || !SHA256.HashData(await File.ReadAllBytesAsync(Path.Combine(p.Letter+":\\",fileName))).SequenceEqual(hash))
         throw new InvalidOperationException("Size or data-integrity verification failed.");
 }
 try {
@@ -65,4 +66,37 @@ try {
     await PartitionWindowsService.ResizeAsync(smaller,grow.NewSize);
     await Verify(original.Size);
     Console.WriteLine("PASS stale geometry rejection and real virtual NTFS extend with file SHA256");
-} finally { File.Delete(file); }
+    // All maintenance writes are on the same disposable synthetic VHDX only.
+    async Task Do(MaintenanceAction type,long amount,string input){
+        var live=await Current();var snapshot=await PartitionWindowsService.ScanAsync();
+        var op=PartitionMaintenance.Build(type,live,snapshot,amount,input);
+        if(!op.Executable||!op.Allowed)throw new InvalidOperationException(op.Message);
+        await PartitionWindowsService.MaintainAsync(live,snapshot,op,amount,input);
+    }
+    var sourceExtent=RecoverySafety.Inspect(original.Letter+":");
+    var hostExtent=RecoverySafety.Inspect("C:");
+    if(!RecoverySafety.IsSeparate(sourceExtent,hostExtent))throw new Exception("Physical test disk not separate.");
+    bool sameBlocked=false;
+    try{RecoverySafety.Validate(original.Letter+":",file);}catch(InvalidOperationException){sameBlocked=true;}
+    if(!sameBlocked)throw new Exception("Source destination not blocked.");
+    Console.WriteLine("PASS live Windows volume extent and same-source destination blocker");
+    await Do(MaintenanceAction.Label,0,"REDRAM_VERIFIED");
+    await Verify(original.Size);
+    var used=(await PartitionWindowsService.ScanAsync()).Select(x=>x.Letter).ToHashSet();
+    string newLetter=new[]{"Z","Y","X","W","V"}.First(x=>!used.Contains(x)&&!Directory.Exists(x+":\\"));
+    await Do(MaintenanceAction.Letter,0,newLetter);
+    await Verify(original.Size);
+    await Do(MaintenanceAction.Letter,0,original.Letter);
+    await Verify(original.Size);
+    Console.WriteLine("PASS volume rename and drive letter round-trip with file SHA256");
+    await Do(MaintenanceAction.Create,G,"");
+    await Verify(original.Size);
+    await Do(MaintenanceAction.Split,G,"");
+    await Verify(original.Size-G);
+    Console.WriteLine("PASS new unformatted partition and split with original file intact");
+    File.Delete(file);
+    await Do(MaintenanceAction.Delete,0,"");
+    var remaining=await PartitionWindowsService.ScanAsync();
+    if(remaining.Any(x=>x.DiskId==original.DiskId&&x.PartitionId==original.PartitionId))throw new Exception("Synthetic deletion not verified.");
+    Console.WriteLine("PASS explicitly scoped deletion on disposable virtual disk");
+} finally { if(File.Exists(file))File.Delete(file); }

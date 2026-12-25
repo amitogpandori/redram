@@ -1,4 +1,4 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0</TargetFramework><Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings></PropertyGroup>
-  <ItemGroup><Compile Include="../../SmartRAM/PartitionPlanner.cs" Link="PartitionPlanner.cs"/><Compile Include="../../SmartRAM/PartitionWorkflow.cs" Link="PartitionWorkflow.cs"/></ItemGroup>
+  <ItemGroup><Compile Include="../../SmartRAM/PartitionPlanner.cs" Link="PartitionPlanner.cs"/><Compile Include="../../SmartRAM/PartitionWorkflow.cs" Link="PartitionWorkflow.cs"/><Compile Include="../../SmartRAM/PartitionMaintenance.cs" Link="PartitionMaintenance.cs"/><Compile Include="../../SmartRAM/RecoverySafety.cs" Link="RecoverySafety.cs"/></ItemGroup>
 </Project>

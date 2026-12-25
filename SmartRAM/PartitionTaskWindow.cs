@@ -22,6 +22,7 @@ public sealed class PartitionTaskWindow : Window
     readonly Button save=new(){Content="Save offline instructions",IsEnabled=false};
     readonly Button archive=new(){Content="Archive saved transfer",IsEnabled=false};
     readonly Button advanced=new(){Content="Advanced disk view"};
+    readonly Button maintenance=new(){Content="Partition tools"};
     readonly CheckBox confirmed=new(){Content="Verified external backup, recovery media/keys, AC power; I reviewed the proposed steps."};
     readonly TextBox report=new(){IsReadOnly=true,TextWrapping=TextWrapping.Wrap,AcceptsReturn=true,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
     readonly TextBlock status=new(){TextWrapping=TextWrapping.Wrap};
@@ -47,7 +48,7 @@ public sealed class PartitionTaskWindow : Window
         Add(row,"Task",goal);Add(row,"Method",method);Add(row,"Target",target);Add(row,"Donor",donor);Add(row,"Change (GiB)",amount);
         top.Children.Add(row);
         var commands=new WrapPanel();
-        foreach(var b in new[]{scan,planButton,resume,advanced}){b.Margin=new Thickness(0,0,8,8);commands.Children.Add(b);}
+        foreach(var b in new[]{scan,planButton,resume,advanced,maintenance}){b.Margin=new Thickness(0,0,8,8);commands.Children.Add(b);}
         top.Children.Add(commands);top.Children.Add(status);
         DockPanel.SetDock(top,Dock.Top);root.Children.Add(top);
         var bottom=new StackPanel{Margin=new Thickness(0,10,0,0)};
@@ -63,6 +64,7 @@ public sealed class PartitionTaskWindow : Window
         save.Click+=(_,_)=>SaveInstructions();
         offline.Click+=(_,_)=>{try{Process.Start(new ProcessStartInfo("https://gparted.org/livecd.php"){UseShellExecute=true});}catch(Exception ex){status.Text=ex.Message;}};
         archive.Click+=(_,_)=>Archive();
+        maintenance.Click+=(_,_)=>{if(ticket!=null)return;new PartitionMaintenanceWindow{Owner=this}.ShowDialog();Invalidate();};
         advanced.Click+=(_,_)=>{if(ticket!=null){status.Text="Resume or archive the pending workflow before opening other disk-write tools.";return;}new PartitionManagerWindow{Owner=this}.ShowDialog();Invalidate();};
         foreach(var c in new[]{goal,method,target,donor})c.SelectionChanged+=(_,_)=>{if(!loading)Invalidate();SetFields();};
         amount.TextChanged+=(_,_)=>{if(!loading)Invalidate();};
@@ -84,7 +86,7 @@ public sealed class PartitionTaskWindow : Window
             (resumeResult?.Allowed==true&&ticket!=null&&confirmed.IsChecked==true&&safe));
         save.IsEnabled=offline.IsEnabled=archive.IsEnabled=!busy&&ticket!=null;
         resume.IsEnabled=!busy&&ticket!=null;
-        advanced.IsEnabled=!busy&&ticket==null&&scanValid;
+        advanced.IsEnabled=maintenance.IsEnabled=!busy&&ticket==null&&scanValid;
     }
     void Busy(bool v){busy=v;foreach(var c in new Control[]{goal,method,scan,planButton,confirmed})c.IsEnabled=!v;SetFields();Update();}
     async Task Scan()

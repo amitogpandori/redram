@@ -8,7 +8,7 @@ using System.Runtime.InteropServices;
 
 namespace SmartRAM;
 
-internal static class PartitionWindowsService
+internal static partial class PartitionWindowsService
 {
     internal static bool IsAdmin() => new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator);
     [StructLayout(LayoutKind.Sequential)]
@@ -74,7 +74,7 @@ internal static class PartitionWindowsService
             DiskReadOnly=[bool]$d.IsReadOnly; DiskOffline=[bool]$d.IsOffline; DiskClustered=[bool]$d.IsClustered
             DiskOperational=($d.OperationalStatus -join ','); VolumeOperational=($v.OperationalStatus -join ','); DirtyState=$dirty
             Letter=$letter; Type=[string]$p.Type; GptType=[string]$p.GptType
-            FileSystem=[string]$v.FileSystem; Health=[string]$v.HealthStatus; Encryption=$enc
+            FileSystem=[string]$v.FileSystem; VolumeLabel=[string]$v.FileSystemLabel; IsBoot=[bool]$p.IsBoot; IsSystem=[bool]$p.IsSystem; Health=[string]$v.HealthStatus; Encryption=$enc
             Protected=[bool]($p.IsSystem -or $p.IsHidden -or $p.IsReadOnly -or $p.IsOffline)
             Offset=[long]$p.Offset; Size=[long]$p.Size; Free=[long]$v.SizeRemaining
             Min=[long]$limits.SizeMin; Max=[long]$limits.SizeMax

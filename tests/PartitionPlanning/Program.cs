@@ -66,3 +66,28 @@ nextR.Offset+=G;Check(!PartitionWorkflow.Verify(ticket,moved).Allowed,"Incorrect
 nextC.Size=282*G;nextC.Max=282*G;nextC.Free=134*G;
 Check(PartitionWorkflow.Verify(ticket,moved).AlreadyComplete,"Already completed exact geometry avoids another write");
 Check(!PartitionWorkflow.Verify(ticket with{Stage=WorkflowStage.Completed},moved).Allowed,"Completed approval cannot be replayed");
+
+// Phase 1 physical-disk destination safety.
+var volA=new RecoveryVolume("volA",1,G,2*G);var volB=new RecoveryVolume("volB",1,3*G,2*G);var volC=new RecoveryVolume("volC",2,G,2*G);
+Check(!RecoverySafety.IsSeparate(volA,volB),"Different letters/volumes on same physical disk blocked");
+Check(RecoverySafety.IsSeparate(volA,volC),"Independent physical disks accepted");
+var extent=new byte[32];BitConverter.GetBytes(1u).CopyTo(extent,0);BitConverter.GetBytes(2).CopyTo(extent,8);BitConverter.GetBytes(G).CopyTo(extent,16);BitConverter.GetBytes(2*G).CopyTo(extent,24);
+Check(RecoverySafety.ParseSingleExtent(extent,32,"volC")==volC,"Win32 extent decoding");
+BitConverter.GetBytes(2u).CopyTo(extent,0);bool multiBlocked=false;
+try{RecoverySafety.ParseSingleExtent(extent,32,"multi");}catch(InvalidOperationException){multiBlocked=true;}
+Check(multiBlocked,"Unknown/spanned volume blocked");
+// Phase 2 plans: blank create, split, label, drive letter, delete approval and safe review.
+var diskForTools=new[]{c,recovery,d};
+c.IsBoot=true;
+var create=PartitionMaintenance.Build(MaintenanceAction.Create,d,diskForTools,10*G,"");
+Check(create.Allowed&&create.Executable&&create.Offset>=d.Offset+d.Size,"New partition uses aligned free extent");
+Check(!PartitionMaintenance.Build(MaintenanceAction.Delete,c,diskForTools,0,"").Allowed,"System/boot deletion forbidden");
+var split=PartitionMaintenance.Build(MaintenanceAction.Split,d,diskForTools,10*G,"");
+Check(split.Allowed&&split.Offset==d.Offset+d.Size-10*G,"Split uses freed end of selected partition");
+Check(PartitionMaintenance.Build(MaintenanceAction.Label,d,diskForTools,0,"MOVIES").Executable,"Safe label plan");
+Check(!PartitionMaintenance.Build(MaintenanceAction.Letter,d,diskForTools,0,"C").Allowed,"Occupied/system drive letter blocked");
+Check(PartitionMaintenance.Build(MaintenanceAction.Letter,d,diskForTools,0,"M").Executable,"Unused letter plan");
+var deletion=PartitionMaintenance.Build(MaintenanceAction.Delete,d,diskForTools,0,"");
+Check(deletion.Allowed&&deletion.Confirmation=="DELETE D:","Exact destructive confirmation");
+Check(!PartitionMaintenance.Build(MaintenanceAction.AlignmentCheck,d,diskForTools,0,"").Executable,"Alignment scan read-only");
+Check(!PartitionMaintenance.Build(MaintenanceAction.HidePreview,d,diskForTools,0,"").Executable,"Visibility changes not yet executable");
