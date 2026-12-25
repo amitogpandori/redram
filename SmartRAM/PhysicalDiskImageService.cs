@@ -54,7 +54,7 @@ internal static class PhysicalDiskImageService
         // Only a fully read and hashed file receives a final manifest. No physical restore or raw writes.
         string pending=dest+".manifest.pending";
         using(var stream=new FileStream(pending,FileMode.CreateNew,FileAccess.Write,FileShare.Read)){
-            await JsonSerializer.SerializeAsync(stream,new{Version=2,Kind="PhysicalDisk",SourceDisk=p.DiskId,SourceModel=p.DiskModel,SourceLength=length,BytesCopied=done,ReadErrors=0,StreamSha256=intended,FileSha256=actual,VerifiedStreamCopy=true,LiveDisk=true,RestoreVerified=false,Partitions=review.Inventory.Where(x=>x.DiskId==p.DiskId).Select(x=>new{x.PartitionId,x.Offset,x.Size,x.GptType,x.MbrType})},cancellationToken:ct);
+            await JsonSerializer.SerializeAsync(stream,new{Version=2,Kind="PhysicalDisk",SourceDisk=p.DiskId,SourceModel=p.DiskModel,LogicalSectorSize=p.LogicalSectorSize,SourceLength=length,BytesCopied=done,ReadErrors=0,StreamSha256=intended,FileSha256=actual,VerifiedStreamCopy=true,LiveDisk=true,RestoreVerified=false,Partitions=review.Inventory.Where(x=>x.DiskId==p.DiskId).Select(x=>new{x.PartitionId,x.Offset,x.Size,x.GptType,x.MbrType})},cancellationToken:ct);
             stream.Flush(true);
         }
         File.Move(pending,dest+".manifest.json",false);

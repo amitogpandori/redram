@@ -105,6 +105,16 @@ try {
     await PartitionQueueService.RunAsync(inventory,queue,null,CancellationToken.None);
     await Verify(original.Size);
     Console.WriteLine("PASS real approved rename and drive letter batch with file SHA256");
+    var visibilitySnapshot=await PartitionWindowsService.ScanAsync();
+    var visible=await Current();
+    var receipt=new VisibilityTicket(visible,visibilitySnapshot.Where(x=>x.DiskId==visible.DiskId).ToArray());
+    await PartitionWindowsService.ChangeVisibilityAsync(receipt,false);
+    var hidden=await PartitionWindowsService.ScanAsync();
+    if(!VisibilityPlanner.CanRestore(receipt,hidden)||hidden.Single(x=>x.DiskId==visible.DiskId&&x.PartitionId==visible.PartitionId).Letter!="")throw new Exception("Hidden volume not verified.");
+    var saved=PartitionWindowsService.VisibilityTickets().Single(x=>x.Expected.PartitionId==visible.PartitionId);
+    await PartitionWindowsService.ChangeVisibilityAsync(saved,true);
+    await Verify(original.Size);
+    Console.WriteLine("PASS actual virtual disk letter hide/restore and sentinel hash");
     await Do(MaintenanceAction.Create,G,"");
     await Verify(original.Size);
     await Do(MaintenanceAction.Split,G,"");

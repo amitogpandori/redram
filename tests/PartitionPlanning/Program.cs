@@ -152,3 +152,30 @@ var progressXml="#< CLIXML\r\n<Objs xmlns=\"http://schemas.microsoft.com/powersh
 Check(PowerShellOutput.IsProgressOnly(progressXml),"PowerShell progress-only stderr accepted");
 Check(!PowerShellOutput.IsProgressOnly(progressXml.Replace("S=\"progress\"","S=\"error\"")),"PowerShell error stderr remains a blocker");
 Check(!PowerShellOutput.IsProgressOnly(progressXml+"\nreal error"),"Mixed stderr remains a blocker");
+// Phase 7: visibility planner and stable identity restore.
+var visibleDisk=PartitionQueue.Copy(all);var v=visibleDisk.Single(x=>x.Letter=="D");v.PartitionId=Guid.NewGuid().ToString("B");v.VolumeId="test-volume";
+Check(VisibilityPlanner.Block(v,visibleDisk)==null,"Eligible visibility plan");
+var visTicket=new VisibilityTicket(v,PartitionQueue.Copy(visibleDisk).ToArray());
+var noLetter=PartitionQueue.Copy(visibleDisk);noLetter.Single(x=>x.PartitionId==v.PartitionId).Letter="";
+Check(VisibilityPlanner.CanRestore(visTicket,noLetter),"Identity-based letter restoration plan");
+noLetter.Single(x=>x.Letter=="C").Letter="D";
+Check(!VisibilityPlanner.CanRestore(visTicket,noLetter),"Occupied original drive letter blocks restore");
+// Phase 8: actual raw payload -> new fixed VHD file, footer, no overwrite, interruption.
+var vhdLab=Path.Combine(Path.GetTempPath(),"redram-vhd-restore-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(vhdLab);
+try{
+    var raw=Path.Combine(vhdLab,"disk.img");var output=Path.Combine(vhdLab,"restored.vhd");
+    var payload=new byte[4*1024*1024];new Random(43).NextBytes(payload);await File.WriteAllBytesAsync(raw,payload);
+    string digest=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(payload));
+    await File.WriteAllTextAsync(raw+".manifest.json",System.Text.Json.JsonSerializer.Serialize(new{Version=2,Kind="PhysicalDisk",LogicalSectorSize=512,SourceLength=payload.Length,BytesCopied=payload.Length,ReadErrors=0,StreamSha256=digest,FileSha256=digest,VerifiedStreamCopy=true,LiveDisk=true,RestoreVerified=false}));
+    await FixedVhdRestore.RestoreAsync(raw,output,null,null,CancellationToken.None);
+    byte[] actual=await File.ReadAllBytesAsync(output);
+    Check(actual.Length==payload.Length+512&&actual.AsSpan(0,payload.Length).SequenceEqual(payload),"Fixed VHD payload restored byte for byte");
+    var footer=actual[^512..];uint expectedChecksum=System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(footer.AsSpan(64,4));Array.Clear(footer,64,4);
+    Check(System.Text.Encoding.ASCII.GetString(footer,0,8)=="conectix"&&expectedChecksum==~(uint)footer.Sum(x=>(int)x),"VHD footer cookie and checksum");
+    bool overwriteBlocked=false;try{await FixedVhdRestore.RestoreAsync(raw,output,null,null,CancellationToken.None);}catch(IOException){overwriteBlocked=true;}
+    Check(overwriteBlocked,"VHD overwrite blocked");
+    var cancelled=Path.Combine(vhdLab,"cancel.vhd");using var cancellation=new CancellationTokenSource();
+    bool interrupted=false;int calls=0;
+    try{await FixedVhdRestore.RestoreAsync(raw,cancelled,()=>{if(++calls==3)cancellation.Cancel();},null,cancellation.Token);}catch(OperationCanceledException){interrupted=true;}
+    Check(interrupted&&!File.Exists(cancelled),"Interrupted VHD restore never publishes final file");
+}finally{Directory.Delete(vhdLab,true);}

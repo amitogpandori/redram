@@ -10,6 +10,7 @@ public sealed class PartitionEntry
     public string VolumeId { get; set; } = "";
     public bool IsActive { get; set; }
     public string DiskModel { get; set; } = "";
+    public int LogicalSectorSize { get; set; }
     public long DiskSize { get; set; }
     public string DiskHealth { get; set; } = "";
     public string Style { get; set; } = "";

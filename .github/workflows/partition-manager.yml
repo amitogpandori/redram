@@ -52,3 +52,14 @@ jobs:
       - name: Real exFAT format on isolated MBR VHDX
         shell: powershell
         run: ./tests/PartitionIntegration/Run-DisposableFormat.ps1
+  disposable-vhd-restore:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Restore fixed VHD and read sentinel from isolated mounted copy
+        shell: powershell
+        run: ./tests/VhdRestore/Run-VhdRestore.ps1

@@ -2,7 +2,7 @@ using System.IO;
 using System.Security.Cryptography;
 using System.Text.Json;
 namespace SmartRAM;
-public sealed record VerifiedImage(string Kind,long Bytes,string Sha256,bool LiveSource,string Message);
+public sealed record VerifiedImage(string Kind,long Bytes,string Sha256,bool LiveSource,string Message){public int LogicalSectorSize {get;init;}}
 public static class DiskImageVerification
 {
     public static async Task<VerifiedImage> VerifyAsync(string image,IProgress<string>? progress,CancellationToken ct)
@@ -23,7 +23,7 @@ public static class DiskImageVerification
         progress?.Report("Re-reading complete image and calculating SHA-256…");
         string actual=Convert.ToHexString(await SHA256.HashDataAsync(source,ct));
         if(!actual.Equals(a,StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("Image hash mismatch.");
-        return new(kind,expected,actual,true,"Image bytes match the existing manifest. This is not proof of source consistency, manifest authenticity, restorability or bootability.");
+        return new(kind,expected,actual,true,"Image bytes match the existing manifest. This is not proof of source consistency, manifest authenticity, restorability or bootability."){LogicalSectorSize=version==2&&r.TryGetProperty("LogicalSectorSize",out var sector)?sector.GetInt32():0};
     }
     public static string MigrationReview(PartitionEntry? source,PartitionEntry? target,IReadOnlyList<PartitionEntry> all)
     {

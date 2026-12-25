@@ -70,7 +70,7 @@ internal static partial class PartitionWindowsService
           }
           [pscustomobject]@{
             DiskNumber=[int]$d.Number; PartitionNumber=[int]$p.PartitionNumber
-            DiskId=[string]$d.UniqueId; DiskSerial=[string]$d.SerialNumber; MbrType=[int]$p.MbrType; VolumeId=[string]$v.UniqueId; IsActive=[bool]$p.IsActive; DiskModel=[string]$d.FriendlyName; DiskSize=[long]$d.Size; PartitionId=[string]$p.Guid; DiskHealth=[string]$d.HealthStatus; Style=[string]$d.PartitionStyle; Bus=[string]$d.BusType
+            DiskId=[string]$d.UniqueId; DiskSerial=[string]$d.SerialNumber; MbrType=[int]$p.MbrType; VolumeId=[string]$v.UniqueId; IsActive=[bool]$p.IsActive; DiskModel=[string]$d.FriendlyName; LogicalSectorSize=[int]$d.LogicalSectorSize; DiskSize=[long]$d.Size; PartitionId=[string]$p.Guid; DiskHealth=[string]$d.HealthStatus; Style=[string]$d.PartitionStyle; Bus=[string]$d.BusType
             DiskReadOnly=[bool]$d.IsReadOnly; DiskOffline=[bool]$d.IsOffline; DiskClustered=[bool]$d.IsClustered
             DiskOperational=($d.OperationalStatus -join ','); VolumeOperational=($v.OperationalStatus -join ','); DirtyState=$dirty
             Letter=$letter; Type=[string]$p.Type; GptType=[string]$p.GptType

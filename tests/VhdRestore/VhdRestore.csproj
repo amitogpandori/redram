@@ -1,0 +1,4 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0</TargetFramework><Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings></PropertyGroup>
+  <ItemGroup><Compile Include="../../SmartRAM/FileBackupArchive.cs" Link="FileBackupArchive.cs"/><Compile Include="../../SmartRAM/DiskImageVerification.cs" Link="DiskImageVerification.cs"/><Compile Include="../../SmartRAM/PartitionPlanner.cs" Link="PartitionPlanner.cs"/><Compile Include="../../SmartRAM/FixedVhdRestore.cs" Link="FixedVhdRestore.cs"/></ItemGroup>
+</Project>
