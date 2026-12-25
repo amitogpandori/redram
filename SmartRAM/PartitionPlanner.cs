@@ -12,6 +12,10 @@ public sealed class PartitionEntry
     public string Bus { get; set; } = "";
     public bool DiskReadOnly { get; set; }
     public bool DiskOffline { get; set; }
+    public bool DiskClustered { get; set; }
+    public string DirtyState { get; set; } = "Unknown";
+    public string DiskOperational { get; set; } = "";
+    public string VolumeOperational { get; set; } = "";
     public string Letter { get; set; } = "";
     public string Type { get; set; } = "";
     public string GptType { get; set; } = "";
@@ -42,11 +46,14 @@ public static class PartitionPlanner
     static PartitionPlan No(string reason) => new(false, false, 0, reason);
     public static string? Guard(PartitionEntry p)
     {
-        if (p.DiskId.Trim().Length == 0 || p.PartitionId.Trim().Length == 0) return "Persistent disk/partition identity unavailable.";
-        if (p.DiskReadOnly || p.DiskOffline || p.DiskHealth != "Healthy" || p.Health != "Healthy") return "Disk or volume is not confirmed healthy and writable.";
+        if (string.IsNullOrWhiteSpace(p.DiskId) || string.IsNullOrWhiteSpace(p.PartitionId)) return "Persistent disk/partition identity unavailable.";
+        if (p.DiskReadOnly || p.DiskOffline || p.DiskClustered || p.DiskHealth != "Healthy" || p.Health != "Healthy") return "Disk or volume is not confirmed healthy, local and writable.";
+        if (p.DiskOperational != "Online" || p.VolumeOperational != "OK") return "Disk/volume operational status is not Online/OK.";
+        if (p.DirtyState != "Clean") return "NTFS dirty state is unknown or dirty. Check the filesystem in Windows and rescan; no automatic repair.";
         if (p.Style != "GPT" || p.Bus is not ("NVMe" or "SATA" or "ATA" or "SAS" or "Virtual" or "File Backed Virtual")) return "Only healthy GPT internal or virtual basic disks are supported.";
         if (p.Protected || GuidValue(p.GptType) != BasicData || p.Letter.Length != 1 || p.FileSystem != "NTFS")
             return "Only ordinary lettered NTFS basic-data partitions are supported.";
+        if (p.Offset < 0 || p.Size <= 0 || p.DiskSize <= 0 || p.Offset > p.DiskSize - p.Size) return "Partition geometry is outside disk capacity.";
         if (p.Encryption != "Decrypted") return "BitLocker status must be confirmed fully decrypted; unknown or encrypted volumes are blocked.";
         return null;
     }
@@ -56,7 +63,7 @@ public static class PartitionPlanner
         if (delta == 0 || delta % MiB != 0 || p.Size <= 0 || p.Min <= 0 || p.Max < p.Size || p.Min > p.Size) return No("Invalid or unavailable Windows resize bounds.");
         long target;
         try { target = checked(p.Size + delta); } catch (OverflowException) { return No("Size out of range."); }
-        if (target < p.Min || target > p.Max) return No("Requested size exceeds Windows supported bounds; adjacent space may be missing.");
+        if (target <= 0 || target > p.DiskSize - p.Offset || target < p.Min || target > p.Max) return No("Requested size exceeds Windows supported bounds; adjacent space may be missing.");
         if (delta < 0 && (p.Free < 0 || p.Free > p.Size || p.Free + delta < 10 * GiB || p.Free + delta < target / 10)) return No("Shrink must preserve at least 10 GiB and 10% free.");
         return new(true, false, target, $"{p.Display}: {(delta > 0 ? "extend" : "shrink")} to {target/(double)GiB:F2} GiB. Windows will resize the existing NTFS filesystem; no formatting.");
     }
@@ -76,15 +83,20 @@ public static class PartitionPlanner
         try { end = checked(destination.Offset + destination.Size); newSize = checked(destination.Size + amount); }
         catch (OverflowException) { return No("Invalid disk geometry."); }
         if (donor.Offset < end) return No("Overlapping partition geometry.");
+        var onDisk=all.Where(p=>p.DiskNumber==destination.DiskNumber).OrderBy(p=>p.Offset).ToList();
+        if (onDisk.Count==0 || onDisk.Count(p=>p.PartitionId==destination.PartitionId)!=1 || onDisk.Count(p=>p.PartitionId==donor.PartitionId)!=1 ||
+            onDisk.Any(p=>p.DiskId!=destination.DiskId || p.DiskSize!=destination.DiskSize || p.Size<=0 || p.Offset<0 || p.Offset>p.DiskSize-p.Size) ||
+            onDisk.Zip(onDisk.Skip(1),(left,right)=>left.Offset+left.Size>right.Offset).Any(overlap=>overlap))
+            return No("Incomplete, inconsistent or overlapping disk inventory. Rescan before planning.");
         var between = all.Where(p => p.DiskNumber == destination.DiskNumber && p.Offset >= end && p.Offset < donor.Offset).OrderBy(p => p.Offset).ToList();
         if (between.Count > 1 || between.Any(p => GuidValue(p.GptType) != Recovery || p.Size <= 0 || p.Size > 4 * GiB || p.Offset > donor.Offset - p.Size))
             return No("Unexpected intervening partitions; manual specialist review required.");
         string recovery = between.Count == 0 ? "No intervening recovery partition." :
             $"Move existing recovery partition #{between[0].PartitionNumber} ({between[0].Capacity}) RIGHT by the same amount, keeping its size and flags. Do not delete it.";
         return new(true, true, newSize,
-            $"Offline plan only — verify a full image backup, recovery media and BitLocker keys first. Check Windows Recovery Environment (reagentc /info) and fully shut down Windows.\n\n" +
+            $"Offline plan only — verify a full image backup, recovery media and BitLocker keys first. Check Windows Recovery Environment (reagentc /info), Windows updates/restarts, and fully shut down Windows (no hibernation/fast startup).\n\n" +
             $"Disk {destination.DiskNumber} {destination.DiskModel} ({destination.DiskSize/(double)GiB:F2} GiB): {destination.Display} → {newSize/(double)GiB:F2} GiB; donor {donor.Display} → {(donor.Size-amount)/(double)GiB:F2} GiB.\n" +
-            $"Boot official GParted Live, identify the internal disk by model/size and match partition order and sizes (Linux drive names differ). Verify that all affected partitions are unmounted and healthy.\n" +
+            $"Boot official GParted Live, identify the internal disk by model/size and match partition order and sizes (Linux drive names differ). Verify that all affected partitions are unmounted and healthy. If the USB will not boot, the disk is invisible (e.g. Intel VMD/RST/RAID), or Secure Boot blocks the media, stop; do not change storage controller or security settings just to force the move.\n" +
             $"Resize/move donor #{donor.PartitionNumber} from its LEFT edge to free {amount/MiB} MiB immediately before it (increase existing preceding free space by this amount; do not move its end). {recovery}\n" +
             "Review the pending layout before applying. Abort if the resulting unallocated space is not adjacent to the right of C:. Never move EFI/MSR or format any partition.\n" +
             "Boot Windows, verify files and reagentc /info, rescan here, select C: and use Extend with the desired GiB only if Windows reports sufficient adjacent space. If WinRE is unavailable, stop and seek recovery help. This is not an automated offline execution.");

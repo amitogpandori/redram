@@ -21,6 +21,7 @@ public sealed class PartitionManagerWindow : Window
     readonly Button shrink = new() { Content="Preview shrink" };
     readonly Button transfer = new() { Content="Plan D: → C: transfer" };
     readonly Button apply = new() { Content="Apply native resize", IsEnabled=false };
+    readonly Button blockers = new() { Content="Check blockers" };
     readonly Button winre = new() { Content="Check Windows recovery" };
     readonly Button gparted = new() { Content="Open free offline tool" };
     readonly Button copy = new() { Content="Copy plan" };
@@ -41,7 +42,7 @@ public sealed class PartitionManagerWindow : Window
         header.Children.Add(new TextBlock { Text="Partition Manager", FontSize=27, FontWeight=FontWeights.SemiBold });
         header.Children.Add(new TextBlock { Text="Inspect layout, preview native NTFS resizing, and prepare offline transfers. No source drive formatting or deletion.", TextWrapping=TextWrapping.Wrap, Margin=new Thickness(0,6,0,12) });
         var bar = new WrapPanel();
-        foreach(var control in new Control[]{refresh,winre,gparted,copy,export}) { control.Margin=new Thickness(0,0,8,8); bar.Children.Add(control); }
+        foreach(var control in new Control[]{refresh,blockers,winre,gparted,copy,export}) { control.Margin=new Thickness(0,0,8,8); bar.Children.Add(control); }
         header.Children.Add(bar);
         header.Children.Add(status);
         DockPanel.SetDock(header,Dock.Top); root.Children.Add(header);
@@ -54,7 +55,7 @@ public sealed class PartitionManagerWindow : Window
             ("Drive",nameof(PartitionEntry.Letter),60),("Type",nameof(PartitionEntry.Type),110),
             ("Size",nameof(PartitionEntry.Capacity),100),("Free",nameof(PartitionEntry.FreeSpace),100),
             ("FS",nameof(PartitionEntry.FileSystem),70),("Health",nameof(PartitionEntry.Health),80),
-            ("Encryption",nameof(PartitionEntry.Encryption),150),("Offset (bytes)",nameof(PartitionEntry.Offset),130)})
+            ("Encryption",nameof(PartitionEntry.Encryption),150),("Filesystem state",nameof(PartitionEntry.DirtyState),105),("Offset (bytes)",nameof(PartitionEntry.Offset),130)})
             grid.Columns.Add(new DataGridTextColumn { Header=label,Binding=new Binding(property),Width=new DataGridLength(width) });
         grid.Margin=new Thickness(0,8,0,8); body.Children.Add(grid);
         var controls=new StackPanel { Margin=new Thickness(0,4,0,10) };
@@ -69,6 +70,7 @@ public sealed class PartitionManagerWindow : Window
         Grid.SetRow(report,2); body.Children.Add(report); root.Children.Add(body);
 
         refresh.Click+=async (_,_)=>await Scan();
+        blockers.Click+=async (_,_)=>await CheckBlockers();
         winre.Click+=async (_,_)=>await Recovery();
         extend.Click+=(_,_)=>Preview(false);
         shrink.Click+=(_,_)=>Preview(true);
@@ -93,11 +95,11 @@ public sealed class PartitionManagerWindow : Window
     }
 
     void Invalidate() { pending=null; backup.IsChecked=false; UpdateApply(); }
-    void UpdateApply() => apply.IsEnabled=!busy && pending.HasValue && backup.IsChecked==true && PartitionWindowsService.IsAdmin();
+    void UpdateApply() => apply.IsEnabled=!busy && pending.HasValue && backup.IsChecked==true && PartitionWindowsService.IsAdmin() && PartitionWindowsService.PowerBlock()==null && PartitionWindowsService.PendingBlock()==null;
     void Busy(bool value)
     {
         busy=value;
-        foreach(var c in new Control[]{grid,donor,amount,refresh,extend,shrink,transfer,winre,backup,gparted,copy,export}) c.IsEnabled=!value;
+        foreach(var c in new Control[]{grid,donor,amount,refresh,extend,shrink,transfer,blockers,winre,backup,gparted,copy,export}) c.IsEnabled=!value;
         UpdateApply();
     }
     async Task Scan()
@@ -130,7 +132,7 @@ public sealed class PartitionManagerWindow : Window
         var bytes=Amount(); if(bytes is null)return;
         var plan=PartitionPlanner.Resize(p,reduce?-bytes.Value:bytes.Value);
         report.Text=plan.Message;
-        if(plan.Allowed){pending=(p,plan);UpdateApply();}
+        if(plan.Allowed){pending=(p,plan);var blocker=PartitionWindowsService.PowerBlock()??PartitionWindowsService.PendingBlock();if(blocker!=null)report.Text+="\nBLOCK: "+blocker;UpdateApply();}
     }
     void PreviewTransfer()
     {
@@ -138,6 +140,36 @@ public sealed class PartitionManagerWindow : Window
         if(grid.SelectedItem is not PartitionEntry target || donor.SelectedItem is not PartitionEntry source){report.Text="Select a target and donor.";return;}
         var bytes=Amount();if(bytes is null)return;
         report.Text=PartitionPlanner.Transfer(target,source,partitions,bytes.Value).Message;
+    }
+    async Task CheckBlockers()
+    {
+        if(busy)return; Invalidate();
+        var target=grid.SelectedItem as PartitionEntry;
+        var source=donor.SelectedItem as PartitionEntry;
+        Busy(true);
+        try
+        {
+            var lines=new List<string>{
+                "RED RAM · Preflight (read-only)",
+                PartitionWindowsService.IsAdmin()?"Administrator: yes":"BLOCK: restart RED RAM as administrator.",
+                PartitionWindowsService.PowerBlock()??"AC/battery: ready.",
+                PartitionWindowsService.PendingBlock()??"Prior write marker: not found.",
+                await PartitionWindowsService.PreflightEnvironmentAsync(),
+                ""
+            };
+            foreach(var p in new[]{target,source}.OfType<PartitionEntry>().Distinct())
+            {
+                lines.Add(p.Display);
+                lines.Add(PartitionPlanner.Guard(p)??"Basic disk, encryption, filesystem and health checks passed.");
+                lines.Add(p.Min>0 && p.Max>=p.Size ? $"Windows size range: {p.Min/(double)PartitionPlanner.GiB:F2}–{p.Max/(double)PartitionPlanner.GiB:F2} GiB; current {p.Capacity}." : "BLOCK: native resize bounds unavailable.");
+            }
+            if(target!=null && source!=null && Amount() is long bytes)
+                lines.Add(PartitionPlanner.Transfer(target,source,partitions,bytes).Message);
+            lines.Add("Offline checks still required: boot media, Secure Boot compatibility, visibility of the internal disk, full shutdown, backup and WinRE verification. Do not switch controller mode or force a protected operation.");
+            report.Text=string.Join("\n",lines);
+        }
+        catch(Exception ex){report.Text="Preflight incomplete; do not proceed. "+ex.Message;}
+        finally{Busy(false);}
     }
     async Task Recovery()
     {
@@ -149,6 +181,7 @@ public sealed class PartitionManagerWindow : Window
     async Task Apply()
     {
         if(busy||pending is not { } operation||backup.IsChecked!=true||!PartitionWindowsService.IsAdmin())return;
+        var blocker=PartitionWindowsService.PowerBlock()??PartitionWindowsService.PendingBlock();if(blocker!=null){report.Text=blocker;UpdateApply();return;}
         if(MessageBox.Show(this,operation.Plan.Message+"\n\nThis is a disk write. Backup must be verified; keep AC power connected. Do not interrupt. Continue?","Confirm exact native resize",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
         Invalidate();Busy(true);status.Text="Windows is resizing the partition. Do not shut down.";
         bool ok=false;

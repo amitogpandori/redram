@@ -22,7 +22,33 @@ async Task Verify(long size) {
         throw new InvalidOperationException("Size or data-integrity verification failed.");
 }
 try {
+    if(Environment.GetEnvironmentVariable("GITHUB_ACTIONS")!="true" || Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT")!="github-hosted")
+        throw new InvalidOperationException("Interruption/lock simulation requires disposable hosted Windows runner.");
     var before=await Current();
+    string safety=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),"RED RAM","PartitionSafety");
+    Directory.CreateDirectory(safety);
+    string marker=Path.Combine(safety,"pending.json");
+    if(File.Exists(marker)) throw new InvalidOperationException("Unexpected existing operation marker; do not clear it.");
+    using(var testMarker=new FileStream(marker,FileMode.CreateNew,FileAccess.Write,FileShare.Read)){
+        byte[] message=System.Text.Encoding.UTF8.GetBytes("synthetic CI test marker");
+        testMarker.Write(message);testMarker.Flush(true);
+    }
+    try {
+        bool blocked=false;
+        try { await PartitionWindowsService.ResizeAsync(before,before.Size-G); }
+        catch(InvalidOperationException e) when(e.Message.Contains("earlier write")) { blocked=true; }
+        if(!blocked)throw new Exception("Unresolved write was not blocked.");
+        await Verify(before.Size);
+        Console.WriteLine("PASS interrupted-write marker prevents a second write");
+    } finally { File.Delete(marker); }
+    using(var held=new FileStream(Path.Combine(safety,"write.lock"),FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None)){
+        bool blocked=false;
+        try { await PartitionWindowsService.ResizeAsync(before,before.Size-G); }
+        catch(InvalidOperationException){blocked=true;}
+        if(!blocked)throw new Exception("Concurrent write was not blocked.");
+        await Verify(before.Size);
+        Console.WriteLine("PASS concurrent write blocked");
+    }
     var shrink=PartitionPlanner.Resize(before,-G);
     if(!shrink.Allowed)throw new InvalidOperationException(shrink.Message);
     await PartitionWindowsService.ResizeAsync(before,shrink.NewSize);

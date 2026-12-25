@@ -1,7 +1,7 @@
 using SmartRAM;
 const long G=PartitionPlanner.GiB;
 PartitionEntry Make(int number,string letter,long offset,long size,long free)=>new(){
- DiskNumber=0,PartitionNumber=number,DiskId="disk",PartitionId="part"+number,DiskHealth="Healthy",Style="GPT",Bus="NVMe",Letter=letter,
+ DiskNumber=0,PartitionNumber=number,DiskId="disk",DiskSize=512*G,DiskOperational="Online",VolumeOperational="OK",DirtyState="Clean",PartitionId="part"+number,DiskHealth="Healthy",Style="GPT",Bus="NVMe",Letter=letter,
  GptType=PartitionPlanner.BasicData,FileSystem="NTFS",Health="Healthy",Encryption="Decrypted",Offset=offset,Size=size,Free=free,Min=size-free+G,Max=size
 };
 var c=Make(3,"C",G,182*G,34*G);
@@ -24,3 +24,14 @@ d.Min=250*G;Check(!PartitionPlanner.Transfer(c,d,all,100*G).Allowed,"Donor minim
 Check(!PartitionPlanner.Resize(c,long.MaxValue).Allowed,"Overflow/unaligned request blocked");
 Check(!PartitionPlanner.Resize(c,0).Allowed,"Zero change rejected");
 c.DiskReadOnly=true;Check(!PartitionPlanner.Resize(c,G).Allowed,"Read-only disk");
+
+c.DiskReadOnly=false;
+c.DirtyState="Dirty";Check(!PartitionPlanner.Resize(c,G).Allowed,"Dirty filesystem blocked");
+c.DirtyState="Unknown";Check(!PartitionPlanner.Resize(c,G).Allowed,"Unknown filesystem state blocked");
+c.DirtyState="Clean";c.DiskOperational="Degraded";Check(!PartitionPlanner.Resize(c,G).Allowed,"Degraded disk blocked");c.DiskOperational="Online";
+c.VolumeOperational="Unknown";Check(!PartitionPlanner.Resize(c,G).Allowed,"Unknown volume state blocked");c.VolumeOperational="OK";
+c.DiskClustered=true;Check(!PartitionPlanner.Resize(c,G).Allowed,"Clustered storage blocked");c.DiskClustered=false;
+d.Min=107*G;d.DiskSize=500*G;Check(!PartitionPlanner.Transfer(c,d,all,100*G).Allowed,"Mismatched disk capacity blocked");d.DiskSize=512*G;
+recovery.Offset=c.Offset+c.Size-G;Check(!PartitionPlanner.Transfer(c,d,all,100*G).Allowed,"Overlapping layout blocked");recovery.Offset=183*G;
+Check(!PartitionPlanner.Transfer(c,d,new[]{c,recovery},100*G).Allowed,"Incomplete inventory blocked");
+c.DiskSize=200*G;Check(!PartitionPlanner.Resize(c,100*G).Allowed,"Resize beyond physical capacity blocked");

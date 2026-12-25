@@ -19,3 +19,23 @@ This is a development preview, **not a released or validated disk surgery engine
 - https://learn.microsoft.com/en-us/powershell/module/storage/resize-partition
 - https://learn.microsoft.com/en-us/powershell/module/storage/get-partitionsupportedsize
 - https://gparted.org/display-doc.php?name=help-manual
+
+## Blocker audit / safety hardening
+The **Check blockers** screen reports administrator access, AC/battery, previous unresolved write, Windows servicing restart, storage services, Fast Startup setting, selected volume health, filesystem dirty status, encryption and supported size ranges. It is read-only and cannot repair or bypass protections.
+
+| Blocker | Handling |
+|---|---|
+| UAC/admin missing, Storage or WMI service query failure, policy/PowerShell restrictions | Native write unavailable; show query failure or privilege warning. Never bypass policy. |
+| Dirty/unknown NTFS, unhealthy/degraded disk or volume, readonly/offline/clustered | Block write. Inspect health and backup first. No automatic CHKDSK repair. |
+| BitLocker encryption/status unavailable | Block; require explicitly confirmed fully decrypted state. |
+| Insufficient space, Windows immovable files, nonadjacent space, inconsistent/overlapping geometry | Block invalid native request; offline planner only if supported layout. |
+| Unsupported MBR, dynamic, Storage Spaces, RAID, removable/USB, protected EFI/recovery partitions | Do not write. Do not force an unsupported disk or change controller mode. |
+| AC disconnected/unknown, battery <25% or unknown | Block before launching write. Keep AC attached; no guarantee against sudden power loss. |
+| Windows servicing pending restart | Block in write preflight; reboot normally and rescan. |
+| Multiple RED RAM writers or stale snapshot | Machine-wide exclusive write lock, identity, geometry and bounds recheck. Other software is not controlled by the RED RAM lock. |
+| Crash, power outage or incomplete verification | Flush pending.json **before** write; retain it on failure. Later writes are blocked. Specialist must inspect the partition/filesystem, logs, backup and recovery state before resolving it. No automatic reset or rollback. |
+| Read-only scan hangs | 120-second query timeout; terminate only read-only process. Never terminate an in-flight resize. |
+| GParted USB cannot boot, Secure Boot compatibility, Intel VMD/RST/RAID/unsupported disk not visible, hibernation | Stop and obtain compatible media/configuration guidance, no security/controller bypass. |
+| WinRE missing or disabled after move | Stop; do not extend until Windows recovery configuration and backup are reviewed. |
+
+Real resize verification checks both new partition size and the underlying volume size change (64 MiB tolerance for filesystem overhead), clean state, partition identity and basic health. The lock is for RED RAM only; close unrelated partition tools. This is not proof against physical failures or power loss. The offline boot and recovery movement workflow still needs a true bootable VM-clone test before production release.
